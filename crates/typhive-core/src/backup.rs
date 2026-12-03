@@ -68,15 +68,20 @@ pub fn list(data: &Path, root: &Path) -> Vec<Backup> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let time = name.strip_suffix(".zip")?.split('-').next()?.parse::<u64>().ok()?;
+            let stem = name.strip_suffix(".zip")?;
+            let mut parts = stem.split('-');
+            let time = parts.next()?.parse::<u64>().ok()?;
+            // Numéro d'ordre (« s003 ») : départage les sauvegardes faites dans la même seconde. Anciens noms : 0.
+            let seq = parts.next().and_then(|p| p.strip_prefix('s')).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
             let md = e.metadata().ok();
             let mtime = md.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
-            Some((mtime, Backup { id: name, time, bytes: md.map(|m| m.len()).unwrap_or(0) }))
+            Some((seq, mtime, Backup { id: name, time, bytes: md.map(|m| m.len()).unwrap_or(0) }))
         })
         .collect::<Vec<_>>();
-    // Plus récente d'abord ; deux sauvegardes dans la même seconde sont départagées par la date du fichier.
-    v.sort_by(|a, b| b.1.time.cmp(&a.1.time).then(b.0.cmp(&a.0)).then(b.1.id.cmp(&a.1.id)));
-    let v: Vec<Backup> = v.into_iter().map(|x| x.1).collect();
+    // Plus récente d'abord ; deux sauvegardes dans la même seconde sont départagées par leur numéro d'ordre
+    // (la date du fichier n'est pas assez précise sur tous les systèmes).
+    v.sort_by(|a, b| b.2.time.cmp(&a.2.time).then(b.0.cmp(&a.0)).then(b.1.cmp(&a.1)).then(b.2.id.cmp(&a.2.id)));
+    let v: Vec<Backup> = v.into_iter().map(|x| x.2).collect();
     v
 }
 
@@ -115,10 +120,23 @@ pub fn create(data: &Path, root: &Path) -> Result<Option<Backup>> {
         return Err(Error::msg("Projet trop volumineux pour la sauvegarde automatique (plus de 800 Mo) : utilisez Git ou exportez un zip."));
     }
     let t = now();
-    let mut name = format!("{t}-{:04x}.zip", fp as u16);
-    if dir.join(&name).exists() {
-        name = format!("{t}-{:04x}x.zip", fp as u16);
-    }
+    // Numéro d'ordre = 1 de plus que la plus grande sauvegarde déjà faite pendant cette même seconde.
+    let seq = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let mut p = n.strip_suffix(".zip")?.split('-');
+            if p.next()?.parse::<u64>().ok()? != t {
+                return None;
+            }
+            Some(p.next().and_then(|x| x.strip_prefix('s')).and_then(|x| x.parse::<u32>().ok()).unwrap_or(0))
+        })
+        .max()
+        .map(|m| m + 1)
+        .unwrap_or(0);
+    let name = format!("{t}-s{seq:03}-{:04x}.zip", fp as u16);
     let dest = dir.join(&name);
     zip_project(root, &dest, false)?;
     std::fs::write(&marker, fp.to_string())?;
