@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Typhive</title>
+    <style>
+      html, body { margin: 0; background: #12151c; }
+      html[data-theme="light"], html[data-theme="light"] body { background: #f4f5f8; }
+      #splash { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; text-align: center; background: #12151c; color: #dde2ee; font-family: system-ui, "Segoe UI", sans-serif; transition: opacity .25s ease; }
+      html[data-theme="light"] #splash { background: #f4f5f8; color: #1d2330; }
+      #splash.leaving { opacity: 0; pointer-events: none; }
+      #splash .hello { font-size: 48px; font-weight: 600; letter-spacing: -.01em; }
+      #splash .name { margin-top: 8px; font-size: 15px; opacity: .6; }
+      #splash .bar { margin: 22px auto 0; width: 120px; height: 3px; background: rgba(128,138,160,.25); border-radius: 2px; overflow: hidden; }
+      #splash .bar i { display: block; width: 40%; height: 100%; background: #3cc4c4; animation: ts 1.1s ease-in-out infinite alternate; }
+      @keyframes ts { from { margin-left: 0 } to { margin-left: 60% } }
+    </style>
+  </head>
+  <body>
+    <!-- Écran d'accueil : dans le HTML lui-même, donc visible dès le premier affichage, avant même que le code de l'application soit chargé. -->
+    <div id="splash" role="status" data-testid="splash">
+      <div>
+        <div class="hello" id="splash-hello" data-no-i18n>Bonjour</div>
+        <div class="name" data-no-i18n>Typhive</div>
+        <div class="bar"><i></i></div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var th = localStorage.getItem("typhive-theme");
+          if (th === "light") document.documentElement.setAttribute("data-theme", "light");
+          var l = localStorage.getItem("typhive-lang");
+          if (l !== "fr" && l !== "en" && l !== "de") {
+            var n = String(navigator.language || "fr").toLowerCase();
+            l = n.indexOf("en") === 0 ? "en" : n.indexOf("de") === 0 ? "de" : "fr";
+          }
+          document.documentElement.lang = l;
+          document.getElementById("splash-hello").textContent = { fr: "Bonjour", en: "Hello", de: "Hallo" }[l];
+        } catch (e) { /* on garde « Bonjour » */ }
+      })();
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

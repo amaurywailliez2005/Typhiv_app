@@ -1,0 +1,92 @@
+# Publie les installateurs Typhive (Windows, macOS, Linux) quand on pousse une étiquette « v1.2.3 ».
+#   git tag v0.1.0 && git push origin v0.1.0
+# Une version « brouillon » est créée sur GitHub : relisez-la puis cliquez sur « Publish release ».
+#
+# Réglages facultatifs du dépôt (Settings → Secrets and variables → Actions) :
+#   Secrets   TAURI_SIGNING_PRIVATE_KEY (+ TAURI_SIGNING_PRIVATE_KEY_PASSWORD) : clé de signature des mises à jour
+#             (créée avec « npx tauri signer generate -w typhive.key »)
+#   Variables TYPHIVE_UPDATER_PUBKEY : contenu du fichier typhive.key.pub → active la mise à jour automatique
+#             TYPHIVE_GITHUB_CLIENT_ID : Client ID public de l'OAuth App GitHub (connexion en un clic)
+name: Publier une version
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dépendances Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: cargo test -p typhive-core
+
+  release:
+    needs: tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-latest, args: "" }
+          - { platform: macos-latest, args: "--target aarch64-apple-darwin" }
+          # macos-13 a été retiré par GitHub (décembre 2025) : l'exécuteur Intel s'appelle macos-15-intel.
+          - { platform: macos-15-intel, args: "--target x86_64-apple-darwin" }
+          - { platform: ubuntu-22.04, args: "" }
+    runs-on: ${{ matrix.platform }}
+    env:
+      TYPHIVE_UPDATER_PUBKEY: ${{ vars.TYPHIVE_UPDATER_PUBKEY }}
+      TYPHIVE_UPDATE_REPO: ${{ github.repository }}
+      TYPHIVE_GITHUB_CLIENT_ID: ${{ vars.TYPHIVE_GITHUB_CLIENT_ID }}
+      # Windows : un installateur sans Git embarqué ne doit jamais être publié (le build s'arrête si MinGit ne peut pas être téléchargé).
+      TYPHIVE_REQUIRE_MINGIT: ${{ matrix.platform == 'windows-latest' && '1' || '' }}
+      # Déclarée au niveau du job : un « if: » d'étape ne voit pas le « env: » de sa propre étape.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      # Versions publiées : optimisation maximale (plus lent à compiler, un peu plus rapide à l'exécution)
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || matrix.platform == 'macos-15-intel' && 'x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: ". -> target" }
+      - name: Dépendances Linux
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev
+      - run: npm ci
+      # Les mises à jour automatiques ne sont produites que si une clé de signature existe.
+      - name: Activer les fichiers de mise à jour signés
+        if: env.TAURI_SIGNING_PRIVATE_KEY != '' && env.TYPHIVE_UPDATER_PUBKEY != ''
+        shell: bash
+        run: echo '{"bundle":{"createUpdaterArtifacts":true}}' > updater.conf.json
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Typhive ${{ github.ref_name }}"
+          releaseBody: "Téléchargez l'installateur de votre système ci-dessous (Windows : .msi ou .exe, macOS : .dmg, Linux : .AppImage ou .deb)."
+          releaseDraft: true
+          prerelease: false
+          uploadUpdaterJson: true
+          args: ${{ matrix.args }} ${{ hashFiles('updater.conf.json') != '' && '--config updater.conf.json' || '' }}

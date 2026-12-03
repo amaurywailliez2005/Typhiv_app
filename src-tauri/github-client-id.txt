@@ -1,0 +1,5 @@
+# Client ID PUBLIC de l'OAuth App GitHub de Typhive (commence par Ov23li…).
+# Mets-le sur la ligne ci-dessous avant de compiler : tous les utilisateurs se connecteront alors en un clic,
+# sans rien à configurer. Ce n'est PAS un secret (aucun « Client Secret » ici, jamais).
+# Les lignes qui commencent par # sont ignorées. La variable TYPHIVE_GITHUB_CLIENT_ID, si elle existe, est prioritaire.
+Ov23li8mC8UEp3WUULMg

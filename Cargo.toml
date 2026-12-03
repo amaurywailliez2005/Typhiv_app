@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/typhive-core", "src-tauri"]
+# `cargo test` sans option ne teste que le cœur : pas besoin des bibliothèques système de Tauri.
+default-members = ["crates/typhive-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+# Version finale (cargo tauri build) : plus rapide et plus petite.
+# Build « rapide » par défaut (quelques minutes au lieu de 10 à 20) : même vitesse d'exécution à quelques % près.
+# Les versions publiées par GitHub Actions repassent en optimisation maximale (voir .github/workflows/release.yml).
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
+strip = true
+
+# Version de développement (cargo tauri dev) : le moteur Typst et ses dépendances sont optimisés,
+# sinon la compilation d'un gros document est 10 à 30 fois plus lente. Notre propre code reste en mode débogage.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.typhive-core]
+opt-level = 2

@@ -1,0 +1,155 @@
+import { t } from "../i18n";
+import { useEffect, useMemo, useState } from "react";
+import { api, errMsg, type CommentItem } from "../api";
+import { followJump, guard, gitCommit, refreshTree, reloadAll, saveAll } from "../actions";
+import { Btn } from "../components/ui";
+import { toast, useStore, type Project } from "../store";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { basename, dirname } from "../lib/tree";
+
+const TASK_RE = /^(todo|fixme|à faire|a faire)\b[\s:!-]*/i;
+const PALETTE = ["#3cc4c4", "#e5b567", "#f09483", "#7fb0ff", "#c792ea", "#7cc98f", "#e5718a"];
+const colorOf = (name: string) => PALETTE[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length]!;
+
+/** Textes non enregistrés des fichiers .typ ouverts : le panneau reflète donc ce qui est tapé, sans attendre l'enregistrement. */
+const typBuffers = (p: Project) => Object.fromEntries(Object.entries(p.buffers).filter(([k]) => /\.typ$/i.test(k)));
+
+export function CommentsPanel({ project }: { project: Project }) {
+  const root = project.root;
+  const [items, setItems] = useState<CommentItem[]>([]);
+  const [filter, setFilter] = useState<string>("todo");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      api.scanComments(root, typBuffers(project)).then((l) => { setItems(l); setLoaded(true); }).catch((e) => toast("error", errMsg(e)));
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, project.buffers]);
+
+  const isTask = (i: CommentItem) => TASK_RE.test(i.message);
+  const people = useMemo(() => [...new Set(items.map((i) => i.author).filter((a): a is string => !!a))].sort(), [items]);
+  const todo = items.filter((i) => i.author || isTask(i));
+  const list = filter === "all" ? items : filter === "tasks" ? items.filter(isTask) : filter === "other" ? items.filter((i) => !i.author && !isTask(i)) : filter.startsWith("@") ? items.filter((i) => i.author === filter.slice(1)) : todo;
+
+  const chip = (k: string, label: string, n: number) => (
+    <button key={k} onClick={() => setFilter(k)} className={`rounded-full px-2 py-0.5 text-[11px] ${filter === k ? "bg-acc text-[var(--on-acc)]" : "bg-raise text-dim hover:text-fg"}`}>{label} <span className="opacity-70">{n}</span></button>
+  );
+  return (
+    <div className="space-y-2 px-3 pb-4">
+      <p className="text-[11px] text-dim">
+        Écris <span className="font-mono">// @Marie : à reformuler</span> ou <span className="font-mono">// TODO : vérifier</span> dans ton texte : invisible dans le PDF, la liste ci-dessous se met à jour en tapant.
+      </p>
+      <div className="flex flex-wrap gap-1">
+        {chip("todo", "À traiter", todo.length)}
+        {people.map((p) => chip("@" + p, "@" + p, items.filter((i) => i.author === p).length))}
+        {chip("tasks", "TODO", items.filter(isTask).length)}
+        {chip("other", "Autres", items.filter((i) => !i.author && !isTask(i)).length)}
+        {chip("all", "Tous", items.length)}
+      </div>
+      <Btn kind="primary" className="w-full" disabled={!items.length} onClick={() => useStore.setState({ modal: { type: "clean-comments", root } })}>🧹 Nettoyer avant publication…</Btn>
+      {loaded && list.length === 0 && <p className="text-[12px] text-dim">Rien ici pour l'instant.</p>}
+      {list.map((c) => {
+        const task = isTask(c);
+        const color = c.author ? colorOf(c.author) : task ? "#e5b567" : "var(--line)";
+        return (
+          <button key={`${c.file}:${c.start}`} className="block w-full rounded border-l-4 bg-raise/50 px-2 py-1.5 text-left hover:bg-raise" style={{ borderLeftColor: color }}
+            onClick={() => void followJump(root, { kind: "file", file: c.file, line: c.line, column: 1, url: null, page: 0, x: 0, y: 0 })}>
+            <div className="flex items-center gap-1.5 text-[11px]">
+              {c.author && <span className="rounded px-1.5 py-px font-semibold text-[var(--on-acc)]" style={{ background: color }} data-no-i18n>@{c.author}</span>}
+              {task && <span className="rounded bg-warn/20 px-1.5 py-px font-semibold text-warn">TODO</span>}
+              <span className="ml-auto truncate font-mono text-dim" data-no-i18n>{c.file}:{c.line}</span>
+            </div>
+            <div className="mt-0.5 text-[13px]" data-no-i18n>{(task ? c.message.replace(TASK_RE, "") : c.message) || <i className="text-dim">(vide)</i>}</div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CleanCommentsModal({ root, onClose }: { root: string; onClose: () => void }) {
+  const [items, setItems] = useState<CommentItem[]>([]);
+  const [scope, setScope] = useState<"review" | "all">("review");
+  const [off, setOff] = useState<Set<string>>(new Set());
+  const [how, setHow] = useState<"commit" | "zip" | "none">("commit");
+  const [busy, setBusy] = useState(false);
+  const isRepo = useStore((s) => s.projects[root]?.git?.is_repo ?? false);
+  const key = (c: CommentItem) => `${c.file}:${c.start}`;
+  useEffect(() => {
+    void saveAll(root).then(() => api.scanComments(root)).then(setItems).catch((e) => toast("error", errMsg(e)));
+    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [root, onClose]);
+  useEffect(() => { if (!isRepo && how === "commit") setHow("zip"); }, [isRepo, how]);
+
+  const candidates = scope === "review" ? items.filter((i) => i.author) : items;
+  const chosen = candidates.filter((c) => !off.has(key(c)));
+
+  const apply = async () => {
+    if (!chosen.length) return;
+    setBusy(true);
+    try {
+      if (how === "commit") {
+        const ok = await gitCommit(root, "Version avant nettoyage des commentaires", "");
+        if (!ok && useStore.getState().projects[root]?.git?.identity_missing) return;
+      } else if (how === "zip") {
+        const dest = await saveDialog({ title: t("Copie propre du projet (sans les commentaires choisis)"), defaultPath: `${dirname(root)}/${basename(root)}-propre.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+        if (!dest) return;
+        const n = await guard(() => api.exportCleanZip(root, dest, chosen));
+        if (n === undefined) return;
+        toast("success", "Copie propre créée", { label: "Afficher", run: () => void revealItemInDir(dest) });
+        if (!(await confirmInPlace())) return onClose();
+      }
+      const n = await guard(() => api.cleanComments(root, chosen));
+      if (n !== undefined) {
+        await reloadAll(root);
+        await refreshTree(root);
+        toast("success", `${n} commentaire(s) retiré(s). Ctrl+Z dans l'éditeur ne peut pas les restaurer : utilise l'historique Git si besoin.`);
+        onClose();
+      }
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="max-h-[88vh] w-[640px] overflow-auto rounded-lg border border-line bg-pane p-5 shadow-2xl" role="dialog" aria-label="Nettoyer les commentaires">
+        <h2 className="mb-1 text-[15px] font-semibold">Nettoyer avant publication</h2>
+        <p className="mb-3 text-[12px] text-dim">Décoche ce que tu veux garder. Rien n'est modifié tant que tu n'as pas validé.</p>
+        <div className="mb-2 flex gap-4 text-[12px]">
+          <label className="flex gap-1"><input type="radio" checked={scope === "review"} onChange={() => setScope("review")} />Commentaires de relecture (@Prénom)</label>
+          <label className="flex gap-1"><input type="radio" checked={scope === "all"} onChange={() => setScope("all")} />Tous les commentaires // et /* */</label>
+        </div>
+        <div className="max-h-56 overflow-auto rounded border border-line">
+          {candidates.length === 0 && <div className="p-3 text-[12px] text-dim">Aucun commentaire de ce type.</div>}
+          {candidates.map((c) => (
+            <label key={key(c)} className="flex cursor-pointer gap-2 border-b border-line px-2 py-1 text-[12px] last:border-0 hover:bg-raise">
+              <input type="checkbox" checked={!off.has(key(c))} onChange={(e) => setOff((o) => { const n = new Set(o); if (e.target.checked) n.delete(key(c)); else n.add(key(c)); return n; })} />
+              <span className="min-w-0 flex-1 truncate font-mono">{c.raw.replace(/\s+/g, " ")}</span>
+              <span className="font-mono text-dim">{c.file}:{c.line}</span>
+            </label>
+          ))}
+        </div>
+        <div className="mt-3 space-y-1 text-[12px]">
+          <div className="font-medium">Avant de nettoyer :</div>
+          <label className={"flex gap-1 " + (isRepo ? "" : "opacity-40")}><input type="radio" disabled={!isRepo} checked={how === "commit"} onChange={() => setHow("commit")} />Enregistrer d'abord une version Git (tu pourras revenir en arrière)</label>
+          <label className="flex gap-1"><input type="radio" checked={how === "zip"} onChange={() => setHow("zip")} />Créer une copie propre en zip, puis choisir de nettoyer aussi le projet</label>
+          <label className="flex gap-1"><input type="radio" checked={how === "none"} onChange={() => setHow("none")} />Nettoyer directement (sans filet)</label>
+        </div>
+        <div className="mt-4 flex items-center gap-2">
+          <span className="text-[12px] text-dim">{chosen.length} commentaire(s) à retirer</span>
+          <Btn className="ml-auto" onClick={onClose}>Annuler</Btn>
+          <Btn kind="primary" disabled={!chosen.length || busy} onClick={() => void apply()}>{busy ? "…" : "Nettoyer"}</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+async function confirmInPlace(): Promise<boolean> {
+  const { askConfirm } = await import("../store");
+  return askConfirm({ title: "Nettoyer aussi le projet ?", message: "La copie propre est créée. Veux-tu aussi retirer ces commentaires du projet ouvert ?", confirm: "Oui, nettoyer le projet", danger: true });
+}

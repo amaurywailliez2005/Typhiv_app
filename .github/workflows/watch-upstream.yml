@@ -1,0 +1,59 @@
+# Surveille les nouvelles versions de Typst et de Git for Windows (MinGit), chaque lundi.
+# Si Typst change : met à jour, lance les tests et ouvre une « pull request » (ou une « issue » si les tests échouent).
+# Si Git change : ouvre une pull request pour republier (MinGit est téléchargé à chaque build).
+# Il suffit ensuite de fusionner la PR puis de pousser une étiquette (git tag v0.2.0 && git push origin v0.2.0) :
+# le workflow « Publier une version » fabrique le .exe, et les utilisateurs reçoivent la mise à jour dans Typhive.
+name: Surveiller Typst et Git
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Chercher les nouvelles versions
+        id: up
+        run: node scripts/check-upstream.mjs --apply
+      - name: Mettre à jour les dépendances Typst et tester
+        id: test
+        if: steps.up.outputs.typst_new == 'true'
+        continue-on-error: true
+        run: |
+          sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+          cargo update -p typst
+          cargo test -p typhive-core 2>&1 | tee test.log
+      - name: Ouvrir une pull request
+        if: steps.up.outputs.typst_new == 'true' && steps.test.outcome == 'success' || steps.up.outputs.git_new == 'true' && steps.up.outputs.typst_new != 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: auto/upstream-update
+          commit-message: "Mise à jour : Typst ${{ steps.up.outputs.typst_version }}, Git ${{ steps.up.outputs.git_version }}"
+          title: "Mise à jour : Typst ${{ steps.up.outputs.typst_version }} / Git ${{ steps.up.outputs.git_version }}"
+          body: |
+            Mise à jour automatique des composants embarqués.
+            - Typst : ${{ steps.up.outputs.typst_new == 'true' && steps.up.outputs.typst_version || 'inchangé' }} (tests Rust réussis)
+            - Git for Windows (MinGit) : ${{ steps.up.outputs.git_version }}
+
+            **Après fusion** : poussez une étiquette `vX.Y.Z` pour publier le nouvel installateur ;
+            les utilisateurs recevront la mise à jour automatiquement dans Typhive.
+      - name: Signaler un échec d'adaptation
+        if: steps.up.outputs.typst_new == 'true' && steps.test.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const v = "${{ steps.up.outputs.typst_version }}";
+            await github.rest.issues.create({ ...context.repo, title: `Typst ${v} : adaptation du code nécessaire`,
+              body: "Une nouvelle version de Typst est sortie mais les tests échouent avec elle (l'API a probablement changé). Typhive reste sur l'ancienne version, sans risque. Voir le journal de l'exécution : " + `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}` });

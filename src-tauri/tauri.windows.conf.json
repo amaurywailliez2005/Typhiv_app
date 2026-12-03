@@ -1,0 +1,8 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm run prepare:git && npm run build"
+  },
+  "bundle": {
+    "resources": ["resources/mingit/**/*"]
+  }
+}
