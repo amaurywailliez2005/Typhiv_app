@@ -92,7 +92,19 @@ jobs:
       - name: Activer les fichiers de mise à jour signés
         if: env.TAURI_SIGNING_PRIVATE_KEY != '' && env.TYPHIVE_UPDATER_PUBKEY != ''
         shell: bash
-        run: echo '{"bundle":{"createUpdaterArtifacts":true}}' > updater.conf.json
+        env:
+          PUBKEY: ${{ vars.TYPHIVE_UPDATER_PUBKEY }}
+        # tauri-cli relit la clé publique dans la configuration pour signer : on la lui donne ici (tauri.conf.json la laisse vide).
+        run: |
+          node -e '
+            const fs = require("fs"); const k = (process.env.PUBKEY || "").trim();
+            let d = ""; try { d = Buffer.from(k, "base64").toString("utf8"); } catch (e) {}
+            if (!d.startsWith("untrusted comment:")) {
+              console.error("TYPHIVE_UPDATER_PUBKEY est invalide : collez le contenu COMPLET du fichier typhive.key.pub (une longue ligne qui commence par dW50cnVzdGVk…).");
+              process.exit(1);
+            }
+            fs.writeFileSync("updater.conf.json", JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: k } } }));
+          '
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
