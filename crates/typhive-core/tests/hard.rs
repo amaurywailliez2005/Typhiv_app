@@ -95,9 +95,19 @@ fn paths_leaving_the_project_are_always_refused() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().join("projet");
     std::fs::create_dir_all(&root).unwrap();
-    for bad in ["../x.typ", "a/../../x.typ", "..\\x.typ", "C:\\x.typ", "C:x.typ", "\\\\serveur\\partage\\x.typ"] {
+    // Refusés sur tous les systèmes.
+    for bad in ["../x.typ", "a/../../x.typ", "..\\x.typ", "a\\..\\..\\x.typ"] {
         assert!(project::write_text(&root, bad, "pirate").is_err(), "« {bad} » accepté");
         assert!(project::save_new_bytes(&root, bad, b"pirate").is_err(), "« {bad} » accepté (binaire)");
+    }
+    // Lecteurs et partages réseau : refusés, ou lus comme un simple sous-dossier du projet ; jamais hors du projet.
+    for odd in ["C:\\x.typ", "C:x.typ", "\\\\serveur\\partage\\x.typ", "//serveur/partage/x.typ"] {
+        if let Ok(p) = project::resolve(&root, odd) {
+            assert!(p.starts_with(&root), "« {odd} » sort du projet : {p:?}");
+        }
+    }
+    if cfg!(windows) {
+        assert!(project::resolve(&root, "C:\\x.typ").is_err() && project::resolve(&root, "C:x.typ").is_err());
     }
     assert!(!d.path().join("x.typ").exists());
 }

@@ -43,6 +43,9 @@ pub fn kind_of(path: &str) -> &'static str {
 
 /// Transforme un chemin relatif utilisateur en chemin absolu sûr (jamais en dehors de la racine).
 pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
+    // « \ » sépare les dossiers sous Windows : on le lit pareil partout, pour que « ..\x » soit refusé aussi sous Mac et Linux
+    // (et qu'un projet se comporte de la même façon sur tous les ordinateurs).
+    let rel = rel.replace('\\', "/");
     let rel = rel.trim_start_matches('/');
     let p = Path::new(rel);
     if p.components().any(|c| matches!(c, Component::ParentDir | Component::Prefix(_) | Component::RootDir)) {
