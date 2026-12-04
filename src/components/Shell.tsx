@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dirtyPaths } from "../store";
 import {
-  exportDoc, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, openSecondPane, pickAndOpenProject, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
+  exportDoc, goHome, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, openSecondPane, pickAndOpenProject, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
 } from "../actions";
 import { dismissToast, holdToast, releaseToast, useStore, type Panel } from "../store";
 import { api, type GitStatus, type TemplateInfo } from "../api";
@@ -95,7 +95,7 @@ export function ActivityBar() {
   const isHome = useStore((s) => s.home);
   return (
     <nav className="flex w-12 flex-col items-center gap-1 border-r border-line bg-pane py-2">
-      <button data-tour="home" title="Page de démarrage : projets récents et modèles" aria-label="Accueil" onClick={() => useStore.setState((s) => ({ home: s.panes.length > 0 ? !s.home : false }))}
+      <button data-tour="home" title="Fermer le projet et revenir à la page de démarrage" aria-label="Accueil" onClick={() => void goHome()}
         className={cx("grid h-10 w-10 place-items-center rounded", isHome && hasProject ? "bg-raise text-acc" : "text-dim hover:text-fg")}><Icon d={ICONS.home} /></button>
       {order.filter(([k]) => hasProject ? !(local && (k === "git" || k === "share")) : k === "snippets").map(([k, label], i) => (
         <button key={k} data-tour={k} data-panel-btn={k} title={t(label) + t(" (glisser pour changer l'ordre)")} aria-label={label} onMouseDown={(e) => startDrag(e, k)}

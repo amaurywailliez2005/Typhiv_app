@@ -82,6 +82,9 @@ fn status_stage_commit_log_tag() {
     let log = g.log(10).unwrap();
     assert_eq!(log.len(), 2);
     assert_eq!(log[0].subject, "Deuxième");
+    assert_eq!(log[0].email, "camille@example.com");
+    assert_eq!(log[0].author, "Camille");
+    g.commit("Troisième", "ligne 1\nligne 2").ok(); // rien à enregistrer : erreur attendue, sans effet
     g.create_tag("v1.0", &log[1].hash, Some("Première version")).unwrap();
     assert!(g.create_tag("v 2", &log[1].hash, None).is_err());
     assert!(g.create_tag("--oops", "HEAD", None).is_err());
@@ -364,6 +367,7 @@ fn file_activity_lists_files_with_author_and_status() {
     g.commit("deux", "").unwrap();
     let a = g.file_activity(50).unwrap();
     assert!(a.iter().any(|x| x.path == "a.typ" && x.status == "M" && x.author == "Camille"), "{a:?}");
+    assert!(a.iter().all(|x| x.email == "camille@example.com" && x.date.starts_with("20")), "e-mail et date bien séparés : {a:?}");
     assert!(a.iter().any(|x| x.path == "b.typ" && x.status == "D"), "{a:?}");
     assert!(a.iter().any(|x| x.path == "b.typ" && x.status == "A"), "{a:?}");
 }
@@ -576,7 +580,21 @@ fn merge_commits_made_by_typhive_have_french_titles() {
 }
 
 fn claim(who: &str) -> Claim {
-    Claim { who: who.into(), since: "2026-12-03T10:00:00Z".into() }
+    Claim { who: who.into(), since: "2026-12-03T10:00:00Z".into(), login: String::new() }
+}
+
+#[test]
+fn claim_keeps_github_login_and_old_claims_still_load() {
+    let (d, ga, gb) = setup_two_clones();
+    let _ = d;
+    let c = Claim { who: "Camille Dupont".into(), since: "2026-12-04T10:00:00Z".into(), login: "camdup".into() };
+    ga.claims_set("main.typ", Some(c), "Camille Dupont").unwrap();
+    let seen = gb.claims_load();
+    assert_eq!(seen["main.typ"].login, "camdup", "l'identifiant voyage avec la réservation");
+    // Une réservation écrite par une ancienne version (sans « login ») se lit toujours.
+    let old: Claim = serde_json::from_str(r#"{"who":"Malik","since":"2026-12-01T09:00:00Z"}"#).unwrap();
+    assert_eq!(old.login, "");
+    assert!(!serde_json::to_string(&old).unwrap().contains("login"), "pas de champ vide écrit pour rien");
 }
 
 #[test]

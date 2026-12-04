@@ -62,7 +62,7 @@ Créez une fois l'OAuth App (ci-dessus), puis mettez son Client ID **public** (`
 ## Publier des versions et mises à jour automatiques
 `.github/workflows/release.yml` construit les installateurs Windows, macOS (Intel et Apple Silicon) et Linux quand vous poussez une étiquette :
 `git tag v0.1.0 && git push origin v0.1.0` (une version brouillon est créée sur GitHub).
-Pour activer la **mise à jour automatique** : `npx tauri signer generate -w typhive.key`, puis dans le dépôt GitHub : secret `TAURI_SIGNING_PRIVATE_KEY` (contenu de `typhive.key`, + `…_PASSWORD` si besoin) et variable `TYPHIVE_UPDATER_PUBKEY` (contenu de `typhive.key.pub`).
+Pour activer la **mise à jour automatique** : `npx tauri signer generate -w typhive.key` (la clé privée `*.key` est ignorée par Git : elle ne part jamais sur GitHub ; gardez-en une copie hors du dossier), puis dans le dépôt GitHub : secret `TAURI_SIGNING_PRIVATE_KEY` (contenu de `typhive.key`, + `…_PASSWORD` si besoin) et variable `TYPHIVE_UPDATER_PUBKEY` (contenu de `typhive.key.pub`).
 Sans cette clé, l'application se compile normalement, sans mise à jour automatique.
 
 ## Mises à jour de Typst et de Git : automatiques
@@ -119,7 +119,12 @@ Bouton **Gérer Git et GitHub…** sur la page d'accueil (aussi dans le menu « 
 - Démarrage : le mot d'accueil est dans le HTML (affiché avant le chargement du code), l'interface n'attend plus ni le réseau ni Git, l'éditeur (CodeMirror) est chargé à la demande, Git est vérifié en arrière-plan.
 - Aperçu : plus de boucle de recompilation sur un document d'une ou deux pages (la barre de défilement ne change plus la largeur disponible).
 - Grammaire : tout le document est vérifié (jusqu'à 180 000 caractères), pas seulement le début.
-- Page de démarrage : trois sections dépliables (Récents, Modèles officiels, Mes modèles). Le bouton « Accueil » (haut de la barre d'icônes) y revient depuis un projet sans le fermer.
+- Page de démarrage : trois sections dépliables (Récents, Modèles officiels, Mes modèles). Le bouton « Accueil » (haut de la barre d'icônes) **ferme le projet** et y revient : tout est enregistré, puis Typhive propose d'enregistrer une version et de l'envoyer sur GitHub s'il reste du travail non envoyé (« Rester » annule).
+- **Mode simple de Git** (en haut du panneau Git, « Simple / Avancé ») : Typhive enregistre une version et l'envoie sur GitHub toutes les N minutes (5 à 60), récupère le travail des autres, et le bouton « Synchroniser maintenant » fait la même chose tout de suite. Hors ligne, les versions restent sur l'ordinateur et partent au retour d'internet. L'identité Git est prise du compte GitHub connecté.
+- **Surnoms** : le surnom donné dans « Mes contacts » s'affiche à la place du nom Git (historique, fichiers partagés, réservations ✋, notifications). La personne est reconnue par son identifiant GitHub, retrouvé dans son adresse « noreply ».
+- **Orthographe par fichier ou dossier** : bouton <s>abc</s> dans le panneau Fichiers, ou cases dans le panneau Orthographe. Réglage personnel (propre à l'ordinateur), qui suit les renommages.
+- **Images collées** : le chemin écrit dans le code part du fichier ouvert (`../assets/x.png` depuis `main/chapitre.typ`), comme le veut Typst.
+- **Noms de projet** : les caractères refusés par Windows (`< > : " | ? *`) deviennent `-` dans le nom du dossier ; le titre du document garde le nom complet.
 - Modèles officiels de Typst : catalogue Typst Universe (`packages.typst.org/preview/index.json`), recherche par nom, mot-clé, catégorie, discipline ou auteur, vignette de la première page, agrandissement, création du projet en un clic. Le catalogue, les vignettes et les archives sont gardés sur disque (recherche utilisable hors ligne après un premier chargement). Les paquets importés par le modèle sont téléchargés en arrière-plan à la création.
 - Bandeau « Ce dossier est le modèle… » : bouton ✕ (mémorisé par dossier ; « Afficher le bandeau » et « Mettre à jour le modèle » restent dans le menu « Dossier »).
 - Bouton « ↻ Actualiser » dans le panneau Git et dans les notifications : relit l'état local, récupère les versions des autres et les invitations GitHub, puis dit ce qui a changé.

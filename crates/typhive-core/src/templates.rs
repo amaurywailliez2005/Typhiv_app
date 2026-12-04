@@ -277,14 +277,8 @@ fn files_of(data: &Path, id: &str) -> Result<Files> {
 /// Crée `parent/name` à partir d'un modèle.
 pub fn instantiate(data: &Path, id: &str, parent: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
-    if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
-        return Err(Error::msg("Nom de projet invalide"));
-    }
+    let root = crate::project::new_project_dir(parent, name)?;
     let files = files_of(data, id)?;
-    let root = parent.join(name);
-    if root.exists() {
-        return Err(Error::msg(format!("Le dossier « {name} » existe déjà")));
-    }
     for (rel, bytes) in files {
         let p = Path::new(&rel);
         if p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {

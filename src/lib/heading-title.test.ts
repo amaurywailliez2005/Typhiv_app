@@ -10,6 +10,13 @@ describe("prettyHeading", () => {
     expect(prettyHeading("Une *méthode* #emph[claire] <meth>")).toBe("Une méthode claire");
     expect(prettyHeading("Titre #h(1em) fin")).toBe("Titre fin");
   });
+  it("comprend les noms de fonction avec chiffres ou tirets", () => {
+    // Avant : « #i » était enlevé seul et il restait « 18n("appendix-title", …) ».
+    expect(prettyHeading(`#i18n("appendix-title", lang: option.lang)`)).toBe("Appendix title");
+    expect(prettyHeading(`Annexe #h2-sep() B`)).toBe("Annexe B");
+    expect(prettyHeading(`#my-title[Résultats]`)).toBe("Résultats");
+    expect(prettyHeading(`#t("Remerciements")`)).toBe("Remerciements");
+  });
   it("ne plante jamais et garde le texte brut en dernier recours", () => {
     expect(prettyHeading("$")).toBe("$");
     expect(prettyHeading("Prix : 5\\$ et plus")).toBe("Prix : 5$ et plus");

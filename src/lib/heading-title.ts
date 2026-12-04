@@ -18,16 +18,27 @@ function prettyMath(m: string): string {
   return t.trim();
 }
 
-/** Titre de plan lisible : enlève le balisage Typst (formules, *gras*, #fonctions, <étiquette>) sans jamais échouer. */
+/** Titre entièrement produit par du code (ex. `= #i18n("appendix-title")`) : on montre son premier texte entre guillemets. */
+function fromCode(raw: string): string | null {
+  const s = /"([^"]+)"/.exec(raw)?.[1]?.trim();
+  if (!s) return null;
+  // « appendix-title » ou « appendix_title » → « Appendix title »
+  const words = /^[\w.-]+$/.test(s) ? s.replace(/[-_.]+/g, " ").trim() : s;
+  return words ? words[0]!.toUpperCase() + words.slice(1) : null;
+}
+
+/** Titre de plan lisible : enlève le balisage Typst (formules, *gras*, #fonctions, <étiquette>) sans jamais échouer.
+ *  Un nom de fonction peut contenir chiffres, tirets et points (#i18n, #mon-titre, #utils.titre). */
 export function prettyHeading(raw: string): string {
   try {
     let t = raw.replace(/\s*<[\w:.-]+>\s*$/, "");
     t = t.replace(/\$([^$]*)\$/g, (_m, inner: string) => prettyMath(inner));
-    for (let i = 0; i < 3; i++) t = t.replace(/#[A-Za-z_.]+(?:\([^()]*\))?\[([^\[\]]*)\]/g, "$1");
-    t = t.replace(/#[A-Za-z_.]+\([^()]*\)/g, "").replace(/#[A-Za-z_.]+/g, "");
+    for (let i = 0; i < 3; i++) t = t.replace(/#[A-Za-z_][\w.-]*(?:\([^()]*\))?\[([^\[\]]*)\]/g, "$1");
+    const code = t;
+    t = t.replace(/#[A-Za-z_][\w.-]*\([^()]*\)/g, "").replace(/#[A-Za-z_][\w.-]*/g, "");
     t = t.replace(/(^|[\s(])[*_]([^*_]+)[*_](?=[\s).,;:!?]|$)/g, "$1$2").replace(/\\(.)/g, "$1").replace(/~/g, " ");
     t = t.replace(/\s+/g, " ").trim();
-    return t || raw;
+    return t || fromCode(code) || raw;
   } catch {
     return raw;
   }

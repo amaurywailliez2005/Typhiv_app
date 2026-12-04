@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { guard, openExternal, openProjectAt, refreshGit, rememberAccount, saveSettingsPatch } from "../actions";
 import { api, errMsg, type Repo } from "../api";
 import { toast, useStore } from "../store";
@@ -70,7 +70,7 @@ function LocalTab() {
   );
 }
 
-function RemoteTab() {
+function RemoteTab({ pendingDelete }: { pendingDelete?: string }) {
   const user = useStore((s) => s.user);
   const online = useStore((s) => s.online);
   const [repos, setRepos] = useState<Repo[] | null>(null);
@@ -78,6 +78,19 @@ function RemoteTab() {
   const [del, setDel] = useState<{ repo: Repo; typed: string } | null>(null);
   const load = useCallback(() => { setRepos(null); api.githubListRepos().then(setRepos).catch((e) => { toast("error", errMsg(e)); setRepos([]); }); }, []);
   useEffect(() => { if (user && online) load(); }, [user, online, load]);
+  // La connexion a-t-elle déjà le droit de supprimer ? (null = on ne sait pas encore : GitHub décidera)
+  const [canDelete, setCanDelete] = useState<boolean | null>(null);
+  useEffect(() => { if (user && online) api.githubCanDelete().then(setCanDelete).catch(() => setCanDelete(null)); }, [user, online]);
+  // Retour de l’autorisation : la confirmation du dépôt choisi s’ouvre d’elle-même.
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (reopened.current || !pendingDelete || !repos) return;
+    const r = repos.find((x) => x.full_name === pendingDelete);
+    if (r) { reopened.current = true; setDel({ repo: r, typed: "" }); }
+  }, [pendingDelete, repos]);
+  const askDelete = (r: Repo) => canDelete === false
+    ? useStore.setState({ modal: { type: "login", deleteAccess: true, thenDelete: r.full_name } })
+    : setDel({ repo: r, typed: "" });
   const list = useMemo(() => (repos ?? []).filter((r) => r.full_name.toLowerCase().includes(q.toLowerCase())), [repos, q]);
 
   if (!user) return <div className="space-y-2"><p className="text-dim">Connectez-vous pour voir et gérer vos dépôts GitHub sans quitter l'application.</p><Btn kind="primary" onClick={() => useStore.setState({ modal: { type: "login" } })}>Se connecter à GitHub</Btn></div>;
@@ -87,7 +100,7 @@ function RemoteTab() {
       <div className="flex gap-1.5">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer vos dépôts…" className="min-w-0 flex-1 px-2 py-1.5" />
         <Btn onClick={load}>Actualiser</Btn>
-        <Btn title="GitHub demande un droit supplémentaire pour supprimer un dépôt : une nouvelle connexion est nécessaire (une seule fois)" onClick={() => useStore.setState({ modal: { type: "login", deleteAccess: true } })}>Autoriser la suppression</Btn>
+        {canDelete === false && <Btn title="GitHub demande un droit supplémentaire pour supprimer un dépôt : une nouvelle connexion est nécessaire (une seule fois)" onClick={() => useStore.setState({ modal: { type: "login", deleteAccess: true } })}>Autoriser la suppression</Btn>}
       </div>
       <div className="max-h-[46vh] overflow-auto">
         {repos === null && <div className="text-dim">Chargement…</div>}
@@ -104,7 +117,7 @@ function RemoteTab() {
                 if (root) { close(); await rememberAccount(root, user.login); await openProjectAt(root); }
               }}>Cloner</Btn>
               {r.full_name.split("/")[0]!.toLowerCase() === user.login.toLowerCase()
-                ? <Btn kind="ghost" className="text-bad" onClick={() => setDel({ repo: r, typed: "" })}>Supprimer…</Btn>
+                ? <Btn kind="ghost" className="text-bad" title={canDelete === false ? "GitHub demandera une seule fois l'autorisation de supprimer, puis la confirmation s'ouvrira" : undefined} onClick={() => askDelete(r)}>Supprimer…</Btn>
                 : <span className="px-2 text-[11px] text-dim" title="Seul le propriétaire d'un dépôt peut le supprimer">pas le vôtre</span>}
             </div>
             {del?.repo.full_name === r.full_name && (
@@ -113,7 +126,7 @@ function RemoteTab() {
                 <div className="flex gap-1.5">
                   <input autoFocus value={del.typed} onChange={(e) => setDel({ ...del, typed: e.target.value })} className="min-w-0 flex-1 px-2 py-1" data-no-i18n />
                   <Btn disabled={del.typed !== r.name} className="!bg-bad !text-white" onClick={() => void (async () => {
-                    try { await api.githubDeleteRepo(r.full_name); toast("success", "Dépôt supprimé sur GitHub"); setDel(null); load(); } catch (e) { toast("error", errMsg(e)); }
+                    try { await api.githubDeleteRepo(r.full_name); toast("success", "Dépôt supprimé sur GitHub"); setDel(null); load(); } catch (e) { if (/autorisez-la/.test(errMsg(e))) setCanDelete(false); toast("error", errMsg(e)); }
                   })()}>Supprimer définitivement</Btn>
                   <Btn kind="ghost" onClick={() => setDel(null)}>Annuler</Btn>
                 </div>
@@ -126,8 +139,8 @@ function RemoteTab() {
   );
 }
 
-export function GitManageModal() {
-  const [tab, setTab] = useState<"local" | "remote">("local");
+export function GitManageModal({ pendingDelete }: { pendingDelete?: string } = {}) {
+  const [tab, setTab] = useState<"local" | "remote">(pendingDelete ? "remote" : "local");
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", h);
@@ -143,7 +156,7 @@ export function GitManageModal() {
         <div className="mb-3 flex gap-3 text-[12px]">
           {([["local", "Sur cet ordinateur"], ["remote", "Mes dépôts GitHub"]] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={cx("border-b-2 pb-1", tab === k ? "border-acc text-fg" : "border-transparent text-dim")}>{l}</button>)}
         </div>
-        {tab === "local" ? <LocalTab /> : <RemoteTab />}
+        {tab === "local" ? <LocalTab /> : <RemoteTab pendingDelete={pendingDelete} />}
       </div>
     </div>
   );

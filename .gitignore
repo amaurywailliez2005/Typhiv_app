@@ -5,3 +5,6 @@ src-tauri/gen/
 .DS_Store
 src-tauri/resources/mingit/
 i18n-strings.json
+
+# Clé PRIVÉE de signature des mises à jour : ne doit jamais partir sur GitHub
+*.key

@@ -47,6 +47,8 @@ pub struct Activity {
     pub path: String,
     pub status: String,
     pub author: String,
+    /// E-mail de l'auteur (sert à retrouver son identifiant GitHub, donc son surnom dans les contacts)
+    pub email: String,
     pub date: String,
 }
 
@@ -65,6 +67,8 @@ pub struct Commit {
     /// Description détaillée (peut être vide)
     pub body: String,
     pub author: String,
+    /// E-mail de l'auteur (`123+login@users.noreply.github.com` pour un compte GitHub)
+    pub email: String,
     /// ISO 8601
     pub date: String,
     pub tags: Vec<String>,
@@ -236,6 +240,9 @@ impl Git {
         c.current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
+            // Les chemins sont des noms de fichiers, jamais des motifs : sans cela, annuler « a[1].typ » annulait aussi
+            // « a1.typ » (les crochets et l'étoile sont des jokers pour Git).
+            .env("GIT_LITERAL_PATHSPECS", "1")
             .env("LC_ALL", "C")
             .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
             .env("GIT_HTTP_LOW_SPEED_TIME", "30")
@@ -453,7 +460,7 @@ impl Git {
             "log",
             "-n",
             &n,
-            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1f%b%x1e",
+            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1f%ae%x1f%b%x1e",
         ])?;
         let unpushed: Option<std::collections::HashSet<String>> =
             match self.exec(&["rev-list", "@{upstream}..HEAD"], false) {
@@ -466,7 +473,7 @@ impl Git {
             .filter(|r| !r.trim().is_empty())
             .filter_map(|r| {
                 let f: Vec<&str> = r.trim_start_matches('\n').split('\x1f').collect();
-                if f.len() < 6 {
+                if f.len() < 7 {
                     return None;
                 }
                 let tags = f[5]
@@ -478,7 +485,8 @@ impl Git {
                     hash: f[0].into(),
                     short: f[1].into(),
                     subject: f[2].into(),
-                    body: f.get(6).map(|b| b.trim().to_string()).unwrap_or_default(),
+                    body: f.get(7).map(|b| b.trim().to_string()).unwrap_or_default(),
+                    email: f[6].trim().to_string(),
                     author: f[3].into(),
                     date: f[4].into(),
                     tags,
@@ -497,7 +505,7 @@ impl Git {
             return Ok(vec![]);
         }
         let n = limit.to_string();
-        let (ok, raw, _) = self.exec(&["log", "-n", &n, "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1f%b%x1e", "HEAD..@{upstream}"], false)?;
+        let (ok, raw, _) = self.exec(&["log", "-n", &n, "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1f%ae%x1f%b%x1e", "HEAD..@{upstream}"], false)?;
         if !ok {
             return Ok(vec![]); // pas de branche distante suivie
         }
@@ -506,14 +514,15 @@ impl Git {
             .filter(|r| !r.trim().is_empty())
             .filter_map(|r| {
                 let f: Vec<&str> = r.trim_start_matches('\n').split('\x1f').collect();
-                if f.len() < 6 {
+                if f.len() < 7 {
                     return None;
                 }
                 Some(Commit {
                     hash: f[0].into(),
                     short: f[1].into(),
                     subject: f[2].into(),
-                    body: f.get(6).map(|b| b.trim().to_string()).unwrap_or_default(),
+                    body: f.get(7).map(|b| b.trim().to_string()).unwrap_or_default(),
+                    email: f[6].trim().to_string(),
                     author: f[3].into(),
                     date: f[4].into(),
                     tags: vec![],
@@ -634,26 +643,27 @@ impl Git {
             return Ok(vec![]);
         }
         let n = limit.to_string();
-        let raw = self.run(&["log", "-n", &n, "--no-renames", "--name-status", "-z", "--format=%x01%an%x1f%aI"])?;
+        let raw = self.run(&["log", "-n", &n, "--no-renames", "--name-status", "-z", "--format=%x01%an%x1f%aI%x1f%ae"])?;
         let mut out = vec![];
-        let (mut author, mut date) = (String::new(), String::new());
+        let (mut author, mut date, mut email) = (String::new(), String::new(), String::new());
         let mut toks = raw.split('\0').peekable();
         while let Some(t) = toks.next() {
             if let Some(h) = t.trim_start_matches('\n').strip_prefix('\x01') {
-                // en-tête de commit ; le premier fichier peut être collé après un saut de ligne
+                // en-tête de commit (auteur, date, e-mail) ; le premier fichier peut être collé après un saut de ligne
                 let mut it = h.split('\x1f');
                 author = it.next().unwrap_or("").to_string();
+                date = it.next().unwrap_or("").to_string();
                 let rest = it.next().unwrap_or("");
-                let (d, first) = rest.split_once('\n').unwrap_or((rest, ""));
-                date = d.to_string();
+                let (e, first) = rest.split_once('\n').unwrap_or((rest, ""));
+                email = e.trim().to_string();
                 if !first.is_empty() {
                     if let Some(path) = toks.next() {
-                        out.push(Activity { path: path.to_string(), status: first.chars().take(1).collect(), author: author.clone(), date: date.clone() });
+                        out.push(Activity { path: path.to_string(), status: first.chars().take(1).collect(), author: author.clone(), email: email.clone(), date: date.clone() });
                     }
                 }
             } else if !t.trim().is_empty() {
                 if let Some(path) = toks.next() {
-                    out.push(Activity { path: path.to_string(), status: t.trim().chars().take(1).collect(), author: author.clone(), date: date.clone() });
+                    out.push(Activity { path: path.to_string(), status: t.trim().chars().take(1).collect(), author: author.clone(), email: email.clone(), date: date.clone() });
                 }
             }
         }
@@ -868,13 +878,18 @@ struct Rule {
     friendly: &'static str,
 }
 
+/// Message quand personne n'est connecté à GitHub dans Typhive (repris tel quel par l'interface).
+pub const NOT_SIGNED_IN: &str = "Vous n'êtes pas connecté à GitHub dans Typhive : connectez-vous pour envoyer et récupérer votre travail. Rien n'est perdu, votre travail reste enregistré sur l'ordinateur.";
+
 /// Les règles sont essayées dans l'ordre : les plus précises d'abord.
 const RULES: &[Rule] = &[
     Rule { any: &["dubious ownership"], not: &[], friendly: "Git refuse ce dossier car il appartient à un autre utilisateur de l'ordinateur." },
-    Rule { any: &["Cannot prompt", "user interactivity has been disabled", "could not read Username", "could not read Password", "terminal prompts disabled",
-        "Invalid username or password", "Authentication failed", "Authentication required", "Bad credentials", "Permission denied (publickey)",
+    // Aucun accès GitHub n'a été donné à Git (personne n'est connecté dans Typhive) : Git a voulu demander un identifiant.
+    Rule { any: &["Cannot prompt", "user interactivity has been disabled", "could not read Username", "could not read Password", "terminal prompts disabled"],
+        not: &[], friendly: NOT_SIGNED_IN },
+    Rule { any: &["Invalid username or password", "Authentication failed", "Authentication required", "Bad credentials", "Permission denied (publickey)",
         "password authentication was removed", "Permission to", "denied to", "returned error: 403", "returned error: 401", "error: 403", "error: 401"],
-        not: &[], friendly: "GitHub ne vous reconnaît pas (ou l'accès est refusé) : reconnectez-vous à GitHub dans le panneau Partage, avec le compte qui a accès à ce projet." },
+        not: &[], friendly: "GitHub a refusé votre connexion (elle a peut-être expiré, ou ce compte n'a pas accès à ce projet) : reconnectez-vous avec le compte qui a accès au projet. Votre travail reste enregistré sur l'ordinateur." },
     Rule { any: &["Repository not found", "repository not found"], not: &[], friendly: "Dépôt introuvable ou accès refusé. Reconnectez-vous à GitHub avec le compte qui a accès à ce dépôt (ou demandez au propriétaire de vous inviter)." },
     Rule { any: &["SSL certificate problem", "certificate verify failed"], not: &[], friendly: "Le certificat de sécurité de GitHub n'est pas accepté : vérifiez la date de l'ordinateur ou, sur un réseau d'entreprise, demandez à votre service informatique." },
     Rule { any: &["Could not resolve host", "Failed to connect", "Connection timed out", "Operation timed out", "Connection refused", "Network is unreachable",
@@ -907,32 +922,8 @@ const RULES: &[Rule] = &[
     Rule { any: &["index.lock"], not: &[], friendly: "Un autre programme utilise ce dépôt Git en ce moment : patientez quelques secondes puis réessayez." },
 ];
 
-/// Traduction des phrases de Git les plus courantes, pour que le « détail technique » soit lisible lui aussi.
-const GLOSS: &[(&str, &str)] = &[
-    ("Cannot prompt because user interactivity has been disabled", "Impossible de demander l'identifiant : l'interaction avec l'utilisateur est désactivée"),
-    ("terminal prompts disabled", "la saisie dans un terminal est désactivée"),
-    ("could not read Username for", "impossible de lire l'identifiant pour"),
-    ("could not read Password for", "impossible de lire le mot de passe pour"),
-    ("Authentication failed", "authentification refusée"),
-    ("Repository not found", "dépôt introuvable"),
-    ("Could not resolve host", "nom de serveur introuvable (pas d'internet ?)"),
-    ("Could not read from remote repository", "impossible de lire le dépôt distant"),
-    ("Please make sure you have the correct access rights and the repository exists", "vérifiez vos droits d'accès et que le dépôt existe"),
-    ("failed to push some refs", "l'envoi de certaines versions a échoué"),
-    ("Updates were rejected", "mises à jour refusées"),
-    ("non-fast-forward", "le dépôt en ligne a de nouvelles versions"),
-    ("Automatic merge failed", "la fusion automatique a échoué"),
-    ("Permission denied", "permission refusée"),
-    ("unable to access", "accès impossible à"),
-    ("No such file or directory", "fichier ou dossier introuvable"),
-    ("nothing to commit", "rien à enregistrer"),
-    ("not a git repository", "ce n'est pas un dépôt Git"),
-    ("Filename too long", "nom de fichier trop long"),
-    ("detected dubious ownership", "propriétaire du dossier jugé douteux"),
-];
-
-/// Texte brut de Git → message clair en français. Le détail technique est conservé après `\n--\n`
-/// pour que l'interface puisse le replier : d'abord une traduction des phrases reconnues, puis le texte d'origine.
+/// Texte brut de Git → message clair en français. Le texte d'origine de Git est conservé après `\n--\n`
+/// pour que l'interface puisse le replier (« Détail technique »).
 /// Traduit un message d'erreur de Git en français clair (message d'origine conservé en détail technique).
 pub fn explain_error(s: &str) -> String {
     clean_error(s)
@@ -954,14 +945,7 @@ fn clean_error(s: &str) -> String {
             .then_some(&Rule { any: &[], not: &[], friendly: "Git est introuvable sur cet ordinateur." })
     });
     match hit {
-        Some(r) => {
-            let gloss: Vec<&str> = GLOSS.iter().filter(|(en, _)| raw.contains(en)).map(|(_, fr)| *fr).collect();
-            if gloss.is_empty() {
-                format!("{}\n--\n{raw}", r.friendly)
-            } else {
-                format!("{}\n--\nEn clair : {}.\n\nTexte d'origine : {raw}", r.friendly, gloss.join(" ; "))
-            }
-        }
+        Some(r) => format!("{}\n--\n{raw}", r.friendly),
         None => raw,
     }
 }
@@ -1066,7 +1050,7 @@ pub fn parse_github_slug(url: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_error;
+    use super::{clean_error, NOT_SIGNED_IN};
 
     #[test]
     fn errors_are_translated_with_details_kept() {
@@ -1082,14 +1066,21 @@ mod tests {
     }
 
     #[test]
-    fn credential_manager_prompt_error_is_french_with_translated_detail() {
+    fn missing_sign_in_says_so_plainly() {
+        // Ce que Git écrit quand Typhive ne lui a donné aucun accès GitHub (personne n'est connecté).
         let raw = "Cannot prompt because user interactivity has been disabled.\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\n";
         let e = clean_error(raw);
         let (main, detail) = e.split_once("\n--\n").expect("détail conservé");
-        assert!(main.starts_with("GitHub ne vous reconnaît pas"), "{main}");
-        assert!(detail.contains("En clair :") && detail.contains("l'interaction avec l'utilisateur est désactivée"), "{detail}");
+        assert_eq!(main, NOT_SIGNED_IN);
+        assert!(main.contains("pas connecté") && main.contains("Rien n'est perdu"), "{main}");
+        // Le détail technique est le texte d'origine, sans « traduction » mot à mot.
         assert!(detail.contains("Cannot prompt because user interactivity has been disabled"), "texte d'origine conservé : {detail}");
-        assert!(detail.contains("Texte d'origine"));
+        assert!(!detail.contains("En clair"), "{detail}");
+        // Un mot de passe refusé n'est pas la même chose qu'une absence de connexion.
+        let denied = clean_error("remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/a/b.git/'");
+        assert!(denied.starts_with("GitHub a refusé votre connexion"), "{denied}");
+        assert!(clean_error("remote: Permission to a/b.git denied to cam.\nfatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403")
+            .starts_with("GitHub a refusé votre connexion"));
     }
 
     #[test]

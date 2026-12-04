@@ -436,3 +436,23 @@ fn backups_are_pruned_by_total_size_but_the_last_two_always_stay() {
     backup::prune_with(data.path(), r, 20, 1);
     assert_eq!(backup::list(data.path(), r).len(), 2);
 }
+
+#[test]
+fn project_folder_names_are_valid_on_windows() {
+    assert_eq!(project::folder_name("A_B *c* #d").unwrap(), "A_B -c- #d");
+    assert_eq!(project::folder_name("Rapport: v2?").unwrap(), "Rapport- v2-");
+    assert_eq!(project::folder_name("fin. ").unwrap(), "fin");
+    assert_eq!(project::folder_name("con").unwrap(), "con_");
+    // « COM1.txt_ » resterait réservé sous Windows (seul le début avant le point compte) : le « _ » va avant le point.
+    assert_eq!(project::folder_name("COM1.txt").unwrap(), "COM1_.txt");
+    assert_eq!(project::folder_name("Console").unwrap(), "Console");
+    assert_eq!(project::folder_name("Été 2026 — l'ouvrage").unwrap(), "Été 2026 — l'ouvrage");
+    assert!(project::folder_name("  ").is_err());
+    assert!(project::folder_name("..").is_err());
+    assert!(project::folder_name("a/b").is_err() && project::folder_name("a\\b").is_err(), "pas de sous-dossier caché dans le nom");
+    // Le titre du document garde le nom complet, avec ses caractères spéciaux.
+    let d = tempfile::tempdir().unwrap();
+    let root = project::create_project(d.path(), "Notes *importantes*").unwrap();
+    assert!(root.ends_with("Notes -importantes-"));
+    assert!(std::fs::read_to_string(root.join("main.typ")).unwrap().contains(r"Notes \*importantes\*"));
+}

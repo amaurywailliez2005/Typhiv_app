@@ -10,14 +10,18 @@ import {
 import { editors, previews, refsCache } from "./lib/bridge";
 import { figSlug, renderImageTemplate, uniqueLabel } from "./lib/fig-label";
 import { basename, dirname, isTypst } from "./lib/tree";
+import { makeSerial } from "./lib/serial";
+import { pathFrom } from "./lib/relpath";
+import { personName } from "./lib/people";
 import { loadSession, restorable, saveSession } from "./lib/session";
 import { accountOfProject, accountToSwitchTo, withProjectAccount } from "./lib/accounts";
-import { detectLang, setLang, startI18n, t, type UiLang } from "./i18n";
+import { currentLang, detectLang, setLang, startI18n, t, type UiLang } from "./i18n";
+import { leaveQuestion } from "./lib/leave";
 import { startNotifications } from "./notifications";
-import { loadProjectWords, warmSpelling } from "./spell-actions";
+import { followSpellOffRename, loadProjectWords, warmSpelling } from "./spell-actions";
 import { parseCodeSnippets, stringifyCodeSnippets } from "./lib/snippet-syntax";
 import {
-  askConfirm, askText, dirtyPaths, emptyProject, focusedRoot, getProject, toast, updateProject, useStore,
+  askChoice, askConfirm, askText, dirtyPaths, emptyProject, focusedRoot, getProject, toast, updateProject, useStore,
   type ChoiceDraft, type CompileMode, type PageData, type Project, type View,
 } from "./store";
 
@@ -155,6 +159,9 @@ export async function init() {
   if (useStore.getState().settings.prefs["tourDone"] !== true) setTimeout(() => { if (!useStore.getState().modal) useStore.setState({ tour: 0 }); }, 1200);
   watchSessions();
   setInterval(autoSyncTick, 60_000);
+  setInterval(() => void simpleTick(), 60_000);
+  // Retour d'internet : en mode simple, les versions gardées hors ligne partent tout de suite.
+  window.addEventListener("online", () => { if (simpleMode()) for (const r of useStore.getState().panes) if ((getProject(r)?.git?.ahead ?? 0) > 0) void syncNow(r, { silent: true }); });
   setInterval(() => void backupTick(), 60_000);
   setInterval(() => void autoVersionTick(), 60_000);
 }
@@ -320,6 +327,167 @@ export function closePane(index: number) {
   }
 }
 
+/** Date lisible pour un titre de version (« 4 décembre 2026, 10:41 »). */
+const versionDate = () => new Date().toLocaleString(currentLang(), { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+
+/**
+ * Avant de fermer un projet : tout est enregistré sur le disque, puis on propose d'enregistrer une version et de
+ * l'envoyer sur GitHub (ou de la garder pour plus tard hors ligne). Renvoie `false` si l'utilisateur veut rester.
+ */
+export async function leaveProject(root: string): Promise<boolean> {
+  const name = getProject(root)?.name ?? root;
+  if (!(await saveAll(root))) {
+    const go = await askConfirm({ title: "Fichiers non enregistrés", message: "Certaines modifications n'ont pas pu être enregistrées sur le disque. Fermer quand même ?", confirm: "Fermer quand même", danger: true });
+    if (!go) return false;
+  }
+  const g = await api.gitStatus(root).catch(() => null);
+  if (!g || isLocalMode()) return true;
+  const changed = g.files.filter((f) => !f.conflicted).length;
+  const q = leaveQuestion({ isRepo: g.is_repo, hasRemote: g.has_remote, inMerge: g.in_merge, changed, ahead: g.ahead, online: useStore.getState().online });
+  if (q === "none") return true;
+  const message =
+    q === "send" ? t("Les dernières modifications de « {name} » ne sont pas encore sur GitHub. Voulez-vous les envoyer avant de fermer ?", { name })
+    : q === "send-later" ? t("Vous êtes hors ligne. Voulez-vous enregistrer une version de « {name} » ? Elle sera envoyée sur GitHub au retour d'internet.", { name })
+    : t("« {name} » a des modifications qui ne sont dans aucune version. Voulez-vous enregistrer une version avant de fermer ?", { name });
+  const answer = await askChoice({
+    title: "Fermer le projet",
+    message,
+    options: [
+      { id: "stay", label: "Rester" },
+      { id: "close", label: "Fermer sans rien faire", kind: "plain" },
+      { id: "go", label: q === "send" ? "Envoyer et fermer" : "Enregistrer et fermer", kind: "primary" },
+    ],
+  });
+  if (answer === null || answer === "stay") return false;
+  if (answer === "close") return true;
+  const ok = await syncNow(root, { push: q === "send", subject: changed ? `${t("Modifications du")} ${versionDate()}` : undefined });
+  if (ok) return true;
+  return askConfirm({ title: "Fermer le projet", message: "L'envoi n'a pas abouti (voir le message). Votre travail reste enregistré sur l'ordinateur. Fermer quand même ?", confirm: "Fermer quand même" });
+}
+
+/** Bouton « Accueil » : ferme les projets ouverts (après les questions de `leaveProject`) et revient à la page de démarrage. */
+export async function goHome() {
+  const { panes } = useStore.getState();
+  for (const root of [...new Set(panes)]) {
+    if (!(await leaveProject(root))) return;
+  }
+  for (let i = useStore.getState().panes.length - 1; i >= 0; i--) closePane(i);
+  useStore.setState({ home: false });
+}
+
+// ───────────────────────── Git en mode simple ─────────────────────────
+
+/** Mode simple : Typhive enregistre les versions et les envoie tout seul, toutes les N minutes. */
+export const simpleMode = () => useStore.getState().settings.prefs["gitSimple"] === true;
+export const simpleMinutes = () => { const n = Number(useStore.getState().settings.prefs["gitSimpleMin"] ?? 10); return n > 0 ? n : 10; };
+export const SIMPLE_SUBJECT = "Version automatique";
+
+/** Identité Git manquante : prise du compte GitHub connecté (adresse « noreply », l'e-mail réel n'est jamais publié). */
+async function ensureIdentity(root: string): Promise<boolean> {
+  const u = useStore.getState().user;
+  if (!u) {
+    useStore.setState({ modal: { type: "identity", then: () => void syncNow(root) } });
+    return false;
+  }
+  const email = u.noreply_email || `${u.id}+${u.login}@users.noreply.github.com`;
+  return !!(await guard(async () => { await api.gitSetIdentity(root, u.name?.trim() || u.login, email); return true; }));
+}
+
+const syncing = new Set<string>();
+const lastSimple = new Map<string, number>();
+/** Projets pour lesquels « pas connecté à GitHub » a déjà été dit pendant cette session (synchronisation automatique). */
+const warnedSignedOut = new Set<string>();
+/** Même phrase que le cœur Rust (git.rs, NOT_SIGNED_IN) : une seule traduction pour les deux. */
+export const NOT_SIGNED_IN = "Vous n'êtes pas connecté à GitHub dans Typhive : connectez-vous pour envoyer et récupérer votre travail. Rien n'est perdu, votre travail reste enregistré sur l'ordinateur.";
+
+/**
+ * Synchronisation en un clic : enregistre les fichiers, crée une version s'il y a des modifications, récupère celles des
+ * autres puis envoie. Hors ligne, la version reste sur l'ordinateur et partira à la prochaine synchronisation.
+ * `silent` : appel automatique (pas de message quand tout va bien). Renvoie `true` si tout ce qui était possible a réussi.
+ */
+export async function syncNow(root: string, opts: { silent?: boolean; push?: boolean; subject?: string } = {}): Promise<boolean> {
+  if (syncing.has(root)) return true;
+  syncing.add(root);
+  lastSimple.set(root, Date.now());
+  const say = (kind: "info" | "success" | "error", text: string) => { if (!opts.silent || kind === "error") toast(kind, text); };
+  try {
+    if (!(await saveAll(root))) return false;
+    let g = await api.gitStatus(root);
+    if (!g.is_repo) {
+      await api.gitInit(root);
+      g = await api.gitStatus(root);
+    }
+    if (g.in_merge || g.files.some((f) => f.conflicted)) {
+      await loadConflicts(root);
+      say("error", "Un conflit attend votre choix dans le panneau Git avant de pouvoir synchroniser.");
+      return false;
+    }
+    if (g.identity_missing && !(await ensureIdentity(root))) return false;
+    let made = false;
+    if (g.files.length) {
+      await api.gitStageAll(root);
+      await api.gitCommit(root, opts.subject ?? SIMPLE_SUBJECT, "Version enregistrée automatiquement par Typhive.");
+      made = true;
+    }
+    const online = useStore.getState().online;
+    // Personne n'est connecté à GitHub : Git ne pourrait pas envoyer. On garde la version sur l'ordinateur et on le dit simplement.
+    if (g.has_remote && opts.push !== false && online && !useStore.getState().user) {
+      if (!opts.silent || !warnedSignedOut.has(root)) {
+        warnedSignedOut.add(root);
+        toast("info", NOT_SIGNED_IN, { label: "Se connecter à GitHub", run: () => useStore.setState({ modal: { type: "login" } }) });
+      }
+      return true;
+    }
+    if (g.has_remote && opts.push !== false && online) {
+      const pulled = await api.gitPull(root);
+      if (pulled.conflicts.length) {
+        toast("error", pulled.message);
+        await loadConflicts(root, pulled.conflicts);
+        return false;
+      }
+      if (!pulled.up_to_date) await reloadAll(root);
+      const after = await api.gitStatus(root);
+      if (after.ahead > 0 || !after.upstream) await api.gitPush(root);
+      say("success", pulled.up_to_date ? "Synchronisé avec GitHub" : "Synchronisé : les changements des autres ont été récupérés");
+    } else if (g.has_remote && !online) {
+      if (made) say("info", "Hors ligne : version enregistrée sur l'ordinateur. Elle sera envoyée sur GitHub au retour d'internet.");
+    } else if (made) {
+      say("success", "Version enregistrée");
+    }
+    return true;
+  } catch (e) {
+    // En automatique, une coupure de réseau n'est pas une erreur à afficher : on réessaiera.
+    if (!opts.silent || !/connexion|internet|réseau|temporaire/i.test(errMsg(e))) toast("error", errMsg(e));
+    else void api.logEvent("INFO", `Synchronisation automatique reportée : ${errMsg(e)}`);
+    return false;
+  } finally {
+    syncing.delete(root);
+    await refreshGit(root);
+  }
+}
+
+/** Chaque minute : en mode simple, synchronise les projets ouverts dont le délai est écoulé. */
+async function simpleTick() {
+  if (!simpleMode() || isLocalMode()) return;
+  const every = simpleMinutes() * 60_000;
+  for (const root of useStore.getState().panes) {
+    if (Date.now() - (lastSimple.get(root) ?? 0) < every) continue;
+    const g = getProject(root)?.git;
+    if (!g?.is_repo) continue;
+    await syncNow(root, { silent: true });
+  }
+}
+
+export async function setSimpleMode(on: boolean) {
+  await setPref("gitSimple", on);
+  if (on) {
+    // On repart du moment présent : la première synchronisation automatique a lieu après le délai choisi.
+    for (const root of useStore.getState().panes) lastSimple.set(root, Date.now());
+    toast("success", t("Mode simple activé : Typhive enregistre et envoie votre travail toutes les {n} minutes.", { n: simpleMinutes() }));
+  }
+}
+
 export async function openSecondPane() {
   const dir = await openDialog({ directory: true, multiple: false, title: t("Ouvrir un second dossier à comparer") });
   if (typeof dir === "string") await openProjectAt(dir, 1);
@@ -390,17 +558,23 @@ export function setBuffer(root: string, path: string, text: string) {
   if (isTypst(path)) requestCompile(root);
 }
 
+/** Les écritures d'un même fichier passent l'une après l'autre (jamais une ancienne version écrite en dernier). */
+const writeQueue = makeSerial();
+
 /** Écrit le fichier sur le disque. Renvoie `false` si l'écriture a échoué (l'erreur est affichée). */
-export async function saveFile(root: string, path: string): Promise<boolean> {
-  const p = getProject(root);
-  const text = p?.buffers[path];
-  if (text === undefined || text === p?.saved[path]) return true;
-  const ok = await guard(async () => { await api.writeText(root, path, text); return true; });
-  if (ok) {
-    updateProject(root, (q) => ({ saved: { ...q.saved, [path]: text } }));
-    scheduleGitRefresh(root);
-  }
-  return !!ok;
+export function saveFile(root: string, path: string): Promise<boolean> {
+  return writeQueue(root + "\0" + path, async () => {
+    // Le texte est lu au moment d'écrire : c'est toujours la version la plus récente qui part sur le disque.
+    const p = getProject(root);
+    const text = p?.buffers[path];
+    if (text === undefined || text === p?.saved[path]) return true;
+    const ok = await guard(async () => { await api.writeText(root, path, text); return true; });
+    if (ok) {
+      updateProject(root, (q) => ({ saved: { ...q.saved, [path]: text } }));
+      scheduleGitRefresh(root);
+    }
+    return !!ok;
+  });
 }
 
 /** Enregistre tous les fichiers modifiés. Renvoie `true` si tout est bien sur le disque. */
@@ -495,6 +669,7 @@ async function doRename(root: string, path: string, target: string, undo = true)
     const remap = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [map(k), v]));
     return { tabs: p.tabs.map(map), active: p.active ? map(p.active) : null, buffers: remap(p.buffers), saved: remap(p.saved), rev: remap(p.rev), selectedDir: map(p.selectedDir), main: p.main ? map(p.main) : p.main };
   });
+  await followSpellOffRename(root, path, target);
   await reloadAll(root);
   const msg = changed.length ? `Déplacé · références mises à jour dans ${changed.length} fichier(s)` : "Déplacé";
   if (undo) toast("success", msg, { label: "Annuler", run: () => void doRename(root, target, path, false) });
@@ -927,7 +1102,7 @@ export async function setPref(key: string, value: unknown) {
 async function autoSyncTick() {
   const { settings, panes } = useStore.getState();
   const minutes = settings.auto_sync_minutes;
-  if (!minutes) return;
+  if (!minutes || simpleMode()) return; // le mode simple a sa propre synchronisation
   const now = Math.floor(Date.now() / 60_000);
   if (now % minutes !== 0) return;
   for (const root of panes) {
@@ -1262,7 +1437,13 @@ const usedLabels = (root: string) => (refsCache[root]?.labels ?? []).map((l) => 
 /** Code Typst d'une image : figure + étiquette <fig:nom> unique, pour pouvoir écrire @fig:nom. `path` = null garde `{path}` à remplir plus tard. */
 export function imageCode(root: string, fileName: string, path: string | null, tpl: string = imageTemplate()): string {
   const label = uniqueLabel(figSlug(fileName), usedLabels(root));
-  return renderImageTemplate(tpl, { name: fileName.replace(/\.[^.]+$/, ""), path, label });
+  return renderImageTemplate(tpl, { name: fileName.replace(/\.[^.]+$/, ""), path: path === null ? null : pathFromActive(root, path), label });
+}
+
+/** Chemin d'un fichier du projet tel qu'il doit être écrit dans le fichier ouvert (Typst part du dossier de ce fichier). */
+export function pathFromActive(root: string, target: string): string {
+  const active = getProject(root)?.active;
+  return pathFrom(active && isTypst(active) ? active : null, target);
 }
 
 export function imageTemplate(): string {
@@ -1360,6 +1541,17 @@ export const myName = () => {
   return (st.user?.name?.trim() || st.user?.login || (st.settings.prefs["myName"] as string | undefined) || "Moi");
 };
 
+type ClaimInfo = { who: string; since: string; login?: string };
+/** La réservation est-elle la mienne ? Par identifiant GitHub quand il est connu, sinon par nom (anciennes réservations). */
+export const isMyClaim = (c: ClaimInfo | undefined): boolean => {
+  if (!c) return false;
+  const login = useStore.getState().user?.login;
+  if (c.login && login) return c.login.toLowerCase() === login.toLowerCase();
+  return c.who === myName();
+};
+/** Nom à afficher pour l'auteur d'une réservation : surnom du contact s'il existe. */
+export const claimWho = (c: ClaimInfo): string => personName(useStore.getState().settings.prefs, c.who, null, c.login);
+
 /** Relit les réservations (en ligne si possible) : elles viennent d'une branche à part, pas des fichiers du projet. */
 export async function loadClaims(root: string) {
   try {
@@ -1377,12 +1569,12 @@ export async function toggleClaim(root: string, path: string) {
   await loadClaims(root);
   const cur = useStore.getState().claims[root] ?? {};
   const me = myName();
-  const mine = cur[path]?.who === me;
+  const mine = isMyClaim(cur[path]);
   if (cur[path] && !mine) {
-    const ok = await askConfirm({ title: "Fichier déjà réservé", message: `${cur[path].who} a indiqué travailler sur « ${path} ». Le réserver quand même à votre nom ?`, confirm: "Réserver" });
+    const ok = await askConfirm({ title: "Fichier déjà réservé", message: `${claimWho(cur[path])} a indiqué travailler sur « ${path} ». Le réserver quand même à votre nom ?`, confirm: "Réserver" });
     if (!ok) return;
   }
-  const next = await guard(() => api.claimsSet(root, path, mine ? null : { who: me, since: new Date().toISOString() }, me));
+  const next = await guard(() => api.claimsSet(root, path, mine ? null : { who: me, since: new Date().toISOString(), login: useStore.getState().user?.login ?? "" }, me));
   if (!next) return;
   useStore.setState((s) => ({ claims: { ...s.claims, [root]: next } }));
   const shared = !!getProject(root)?.git?.has_remote;
@@ -1395,7 +1587,7 @@ export const AUTO_VERSION_SUBJECT = "Version automatique";
 const lastAuto = new Map<string, number>();
 async function autoVersionTick() {
   const min = Number(useStore.getState().settings.prefs["autoVersionMin"] ?? 0);
-  if (!min) return;
+  if (!min || simpleMode()) return;
   for (const root of useStore.getState().panes) {
     if (Date.now() - (lastAuto.get(root) ?? 0) < min * 60_000) continue;
     try {

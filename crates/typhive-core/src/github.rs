@@ -100,6 +100,15 @@ fn safe_name(s: &str, what: &str) -> Result<()> {
     }
 }
 
+/// Droits d'un jeton (`X-OAuth-Scopes`, ex. « repo, delete_repo, read:user ») → la suppression de dépôts est-elle permise ?
+/// Sans cet en-tête (jeton « fine-grained »), GitHub ne dit rien : on laisse GitHub décider au moment de supprimer.
+pub fn scopes_allow_delete(header: Option<&str>) -> bool {
+    match header {
+        None => true,
+        Some(h) => h.split(',').any(|s| s.trim() == "delete_repo"),
+    }
+}
+
 pub struct GitHub {
     token: String,
     api: String,
@@ -191,6 +200,14 @@ impl GitHub {
         safe_name(repo, "Dépôt")?;
         let r = self.req(reqwest::Method::GET, &format!("/repos/{owner}/{repo}")).send().await?;
         Ok(check(r).await?.json().await?)
+    }
+
+    /// La connexion actuelle a-t-elle déjà le droit de supprimer des dépôts ? Lu dans l'en-tête `X-OAuth-Scopes`
+    /// que GitHub renvoie avec chaque réponse : ainsi on ne redemande la connexion que si ce droit manque vraiment.
+    pub async fn can_delete_repos(&self) -> Result<bool> {
+        let r = check(self.req(reqwest::Method::GET, "/user").send().await?).await?;
+        let scopes = r.headers().get("x-oauth-scopes").and_then(|v| v.to_str().ok()).map(str::to_string);
+        Ok(scopes_allow_delete(scopes.as_deref()))
     }
 
     /// Supprime définitivement un dépôt sur GitHub (demande le droit « delete_repo »).

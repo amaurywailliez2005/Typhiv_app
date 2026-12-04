@@ -13,12 +13,17 @@ struct Req {
 
 /// Mini serveur HTTP : répond dans l'ordre aux requêtes et les enregistre.
 fn serve(responses: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<Req>>>) {
+    serve_h(responses.into_iter().map(|(s, b)| (s, b, "")).collect())
+}
+
+/// Comme `serve`, avec des en-têtes en plus dans chaque réponse (ex. « X-OAuth-Scopes: repo\r\n »).
+fn serve_h(responses: Vec<(u16, &'static str, &'static str)>) -> (String, Arc<Mutex<Vec<Req>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let log = Arc::new(Mutex::new(vec![]));
     let l2 = log.clone();
     std::thread::spawn(move || {
-        for (status, body) in responses {
+        for (status, body, extra) in responses {
             let Ok((mut s, _)) = listener.accept() else { return };
             let mut buf = vec![];
             let mut tmp = [0u8; 4096];
@@ -47,7 +52,7 @@ fn serve(responses: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<Req>>>) 
                 body: String::from_utf8_lossy(&buf[head_end..head_end + clen]).into(),
             });
             let resp = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             s.write_all(resp.as_bytes()).unwrap();
@@ -265,6 +270,32 @@ async fn deleting_someone_elses_repository_is_refused_before_any_delete_request(
     let l = log.lock().unwrap();
     assert_eq!(l.len(), 1, "seule la lecture du profil a eu lieu");
     assert_eq!((l[0].method.as_str(), l[0].path.as_str()), ("GET", "/user"));
+}
+
+/// Une seule connexion pour supprimer : Typhive lit les droits déjà accordés au lieu de redemander à chaque fois.
+#[tokio::test]
+async fn delete_permission_is_read_from_the_granted_scopes() {
+    const ME: &str = r#"{"login":"cam","id":1,"avatar_url":"a"}"#;
+    let (api, log) = serve_h(vec![
+        (200, ME, "X-OAuth-Scopes: repo, delete_repo, read:user\r\n"),
+        (200, ME, "X-OAuth-Scopes: repo, read:user, user:email\r\n"),
+        (200, ME, ""),
+    ]);
+    let gh = GitHub::new("t").with_api(api);
+    assert!(gh.can_delete_repos().await.unwrap(), "droit déjà accordé : pas de nouvelle connexion");
+    assert!(!gh.can_delete_repos().await.unwrap(), "connexion simple : il faudra autoriser une fois");
+    assert!(gh.can_delete_repos().await.unwrap(), "jeton sans en-tête (fine-grained) : GitHub décidera");
+    let l = log.lock().unwrap();
+    assert!(l.iter().all(|r| r.method == "GET" && r.path == "/user"), "rien n'est modifié sur GitHub");
+}
+
+#[test]
+fn delete_scope_must_match_exactly() {
+    assert!(scopes_allow_delete(Some("delete_repo")));
+    assert!(scopes_allow_delete(Some("repo,delete_repo")));
+    assert!(!scopes_allow_delete(Some("")));
+    assert!(!scopes_allow_delete(Some("repo, admin:repo_hook")));
+    assert!(!scopes_allow_delete(Some("repo, delete_repo_x")));
 }
 
 #[tokio::test]

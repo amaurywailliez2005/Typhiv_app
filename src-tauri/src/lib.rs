@@ -162,7 +162,7 @@ fn git_net(state: &AppState, root_path: &str) -> Git {
 
 #[derive(Serialize)]
 struct AppInfo {
-    version: &'static str,
+    version: String,
     typst: &'static str,
     git: Option<String>,
     /// `true` quand c'est le Git embarqué dans l'application qui est utilisé
@@ -224,13 +224,15 @@ async fn updater_install(app: AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-async fn app_info() -> Result<AppInfo> {
-    blocking(|| Ok(app_info_now())).await
+async fn app_info(app: AppHandle) -> Result<AppInfo> {
+    // Numéro de l'application installée (tauri.conf.json, réglé par l'étiquette de publication).
+    let version = app.package_info().version.to_string();
+    blocking(move || Ok(app_info_now(version))).await
 }
 
-fn app_info_now() -> AppInfo {
+fn app_info_now(version: String) -> AppInfo {
     AppInfo {
-        version: env!("CARGO_PKG_VERSION"),
+        version,
         typst: TYPST_VERSION,
         git: Git::available(),
         git_bundled: Git::is_bundled(),
@@ -1180,6 +1182,12 @@ async fn github_list_repos(state: S<'_>) -> Result<Vec<Repo>> {
     GitHub::new(require_token(&state.store)?).list_repos().await
 }
 
+/// La connexion GitHub actuelle peut-elle déjà supprimer des dépôts ? (sinon : une seule nouvelle connexion)
+#[tauri::command]
+async fn github_can_delete(state: S<'_>) -> Result<bool> {
+    GitHub::new(require_token(&state.store)?).can_delete_repos().await
+}
+
 #[tauri::command]
 async fn github_delete_repo(state: S<'_>, full_name: String) -> Result<()> {
     let (owner, name) = full_name.split_once('/').ok_or_else(|| Error::msg("Nom de dépôt invalide."))?;
@@ -1341,7 +1349,7 @@ pub fn run() {
             git_create_tag, git_delete_tag, git_restore_version, git_file_at, git_changed_between, git_file_activity, git_set_identity, git_pull, git_push,
             git_conflict_segments, git_resolve_conflicts, git_resolve_side, git_finish_merge, git_abort_merge,
             github_login_start, github_login_cancel, github_token_login, github_user, github_user_cached, github_logout, github_accounts, github_switch,
-            github_publish, github_list_repos, github_delete_repo, git_maintenance, git_repo_size, git_clean_preview, git_clean_untracked, git_remove_remote, git_remove_repo, github_clone, github_repo_info, github_set_visibility,
+            github_publish, github_list_repos, github_can_delete, github_delete_repo, git_maintenance, git_repo_size, git_clean_preview, git_clean_untracked, git_remove_remote, git_remove_repo, github_clone, github_repo_info, github_set_visibility,
             github_collaborators, github_invite, github_remove_collaborator, github_cancel_invitation,
         ])
         .run(tauri::generate_context!())

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameOf, placeCard } from "./Tour";
+import { frameOf, placeCard, stepAfter } from "./Tour";
 
 const VW = 1200, VH = 700, W = 340;
 
@@ -37,5 +37,25 @@ describe("visite guidée : placement", () => {
     const small = placeCard({ left: 0, top: 0, right: 100, bottom: 100 }, W, 400, 360, 300);
     expect(small.left).toBeGreaterThanOrEqual(12);
     expect(small.top).toBeGreaterThanOrEqual(12);
+  });
+});
+
+describe("visite guidée : navigation", () => {
+  // Sans projet ouvert, seules l'accueil (0), les notifications (6) et les réglages (7) sont à l'écran.
+  const home = (i: number) => [0, 6, 7].includes(i);
+  it("saute les étapes absentes en avançant", () => {
+    expect(stepAfter(0, 1, home, 8)).toBe(6);
+    expect(stepAfter(6, 1, home, 8)).toBe(7);
+    expect(stepAfter(7, 1, home, 8)).toBeNull();
+  });
+  it("« Précédent » recule vraiment, au lieu de revenir sur la même étape", () => {
+    expect(stepAfter(6, -1, home, 8)).toBe(0);
+    expect(stepAfter(7, -1, home, 8)).toBe(6);
+    expect(stepAfter(0, -1, home, 8)).toBeNull();
+  });
+  it("avec un projet ouvert, toutes les étapes se suivent une par une", () => {
+    const all = () => true;
+    expect(stepAfter(0, 1, all, 8)).toBe(1);
+    expect(stepAfter(5, -1, all, 8)).toBe(4);
   });
 });

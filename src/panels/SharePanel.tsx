@@ -5,10 +5,10 @@ import { accountOfProject } from "../lib/accounts";
 import { askConfirm, toast, useStore, type Project } from "../store";
 import { Avatar, Btn, Seg } from "../components/ui";
 
-export interface Contact { login: string; nick: string }
-export const contactsOf = (prefs: Record<string, unknown>) => ((prefs["contacts"] ?? []) as Contact[]);
+import { contactsOf, loginFromEmail, personName } from "../lib/people";
+export { contactsOf };
 /** Surnom d'un contact s'il existe, sinon l'identifiant. */
-export const nickOf = (prefs: Record<string, unknown>, login: string) => contactsOf(prefs).find((c) => c.login.toLowerCase() === login.toLowerCase())?.nick || login;
+export const nickOf = (prefs: Record<string, unknown>, login: string) => personName(prefs, login, null, login);
 
 const ROLE: Record<string, string> = { read: "Lecture", write: "Écriture", admin: "Admin" };
 
@@ -161,7 +161,7 @@ export function SharePanel({ project }: { project: Project }) {
   );
 }
 
-type Act = { path: string; status: string; author: string; date: string };
+type Act = { path: string; status: string; author: string; email: string; date: string };
 const FILT: [string, string][] = [["all", "Tous"], ["mine", "Modifiés par moi"], ["others", "Par d'autres"], ["new", "Nouveaux"], ["deleted", "Supprimés"]];
 
 /** Fichiers du projet avec le dernier auteur : qui a ajouté, modifié ou supprimé quoi, et quand. */
@@ -183,10 +183,10 @@ function SharedFiles({ root, collabs }: { root: string; collabs: Collaborator[] 
     for (const [path, list] of byPath) out.push({ path, last: list[0]!, first: list[list.length - 1]!, exists: exist.has(path), dirty: !!gitFiles?.some((f) => f.path === path) });
     return out.sort((a, b) => b.last.date.localeCompare(a.last.date));
   })();
-  const me = (n: string) => n === user?.name || n === user?.login;
+  const me = (a: Act) => a.author === user?.name || a.author === user?.login || (!!user && loginFromEmail(a.email)?.toLowerCase() === user.login.toLowerCase());
   const shown = rows.filter((r) => {
-    if (filter === "mine") return r.exists && me(r.last.author);
-    if (filter === "others") return r.exists && !me(r.last.author);
+    if (filter === "mine") return r.exists && me(r.last);
+    if (filter === "others") return r.exists && !me(r.last);
     if (filter === "new") return r.exists && r.first.status === "A" && Date.now() - Date.parse(r.first.date) < 7 * 864e5;
     if (filter === "deleted") return !r.exists || r.last.status === "D";
     return true;
@@ -200,7 +200,7 @@ function SharedFiles({ root, collabs }: { root: string; collabs: Collaborator[] 
         <div key={r.path} className="group flex items-center gap-1.5 border-b border-line/60 py-1">
           <div className="min-w-0 flex-1">
             <div className={"truncate " + (r.exists ? "" : "line-through text-dim")} data-no-i18n>{r.path}</div>
-            <div className="text-[11px] text-dim">{!r.exists || r.last.status === "D" ? "Supprimé" : r.last.status === "A" ? "Ajouté" : "Modifié"} par <span data-no-i18n>{me(r.last.author) ? "moi" : nickOf(prefs, r.last.author)}</span> · {when(r.last.date)}{r.dirty ? " · modifications locales non envoyées" : ""}</div>
+            <div className="text-[11px] text-dim">{!r.exists || r.last.status === "D" ? "Supprimé" : r.last.status === "A" ? "Ajouté" : "Modifié"} par <span data-no-i18n>{me(r.last) ? "moi" : personName(prefs, r.last.author, r.last.email)}</span> · {when(r.last.date)}{r.dirty ? " · modifications locales non envoyées" : ""}</div>
           </div>
           {r.exists && <button title="Supprimer pour tout le monde" className="text-dim opacity-0 hover:text-bad group-hover:opacity-100" onClick={() => void deleteEntry(root, r.path)}>✕</button>}
         </div>

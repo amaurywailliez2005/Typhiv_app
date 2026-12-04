@@ -2,6 +2,7 @@ import { api } from "./api";
 import { saveSettingsPatch } from "./actions";
 import { findFaults, langAt, normalizeLang, warmSpeller, type Fault, type SpellLang } from "./lib/spell";
 import { useStore, toast } from "./store";
+import { isSpellOff, renameInSpellOff, spellOffList, toggleSpellOff, type SpellOff } from "./lib/spell-scope";
 
 const DICT_FILE = ".typhive-dictionary.json";
 
@@ -9,6 +10,34 @@ const prefs = () => useStore.getState().settings.prefs;
 
 export const spellEnabled = () => prefs()["spellEnabled"] !== false;
 export const spellAutocorrect = () => prefs()["spellAutocorrect"] === true;
+
+/** Orthographe et grammaire coupées pour ce fichier (ou l'un de ses dossiers) de ce projet ? */
+export const spellOffFor = (root: string, path: string) => isSpellOff(spellOffList(prefs(), root), path);
+
+async function saveSpellOff(root: string, list: string[]) {
+  const all: SpellOff = { ...((prefs()["spellOff"] as SpellOff | undefined) ?? {}) };
+  if (list.length) all[root] = list; else delete all[root];
+  await saveSettingsPatch({ prefs: { ...prefs(), spellOff: all } });
+  useStore.setState((s) => ({ spellRev: s.spellRev + 1 }));
+}
+
+/** Coupe ou rétablit la vérification d'un fichier (`dir = false`) ou d'un dossier entier (`dir = true`). */
+export async function setSpellOff(root: string, path: string, dir: boolean) {
+  const key = dir ? path.replace(/\/+$/, "") + "/" : path;
+  const next = toggleSpellOff(spellOffList(prefs(), root), path, dir);
+  await saveSpellOff(root, next);
+  const off = next.includes(key);
+  toast("success", off
+    ? (dir ? `Orthographe désactivée pour le dossier « ${path} »` : `Orthographe désactivée pour « ${path} »`)
+    : (dir ? `Orthographe réactivée pour le dossier « ${path} »` : `Orthographe réactivée pour « ${path} »`));
+}
+
+/** Après un renommage ou un déplacement, le réglage suit le fichier ou le dossier. */
+export async function followSpellOffRename(root: string, from: string, to: string) {
+  const list = spellOffList(prefs(), root);
+  const next = renameInSpellOff(list, from, to);
+  if (next.join("\n") !== list.join("\n")) await saveSpellOff(root, next);
+}
 
 /** Langue du texte quand rien n'est indiqué par `#set text(lang: …)` : réglage, sinon langue de l'application. */
 export function spellDefaultLang(): SpellLang | null {
@@ -75,7 +104,7 @@ export async function removeWord(root: string | null, lang: string, word: string
 /** Vérifie un fichier .typ et mémorise le résultat (utilisé par l'éditeur, la barre d'état et le panneau). */
 export async function checkSpelling(root: string, path: string, text: string): Promise<Fault[]> {
   const key = root + "\0" + path;
-  if (!spellEnabled() || !/\.typ$/i.test(path)) {
+  if (!spellEnabled() || !/\.typ$/i.test(path) || spellOffFor(root, path)) {
     if (useStore.getState().faults[key]?.length) useStore.setState((s) => ({ faults: { ...s.faults, [key]: [] } }));
     return [];
   }
@@ -130,7 +159,7 @@ const grammarCapWarned = new Set<string>();
 export async function checkGrammar(root: string, path: string, text: string): Promise<Fault[]> {
   const key = root + "\0" + path;
   const set = (f: Fault[]) => useStore.setState((s) => ({ grammarFaults: { ...s.grammarFaults, [key]: f } }));
-  if (!grammarEnabled() || !/\.typ$/i.test(path) || !useStore.getState().online) { if (useStore.getState().grammarFaults[key]?.length) set([]); return []; }
+  if (!grammarEnabled() || !/\.typ$/i.test(path) || !useStore.getState().online || spellOffFor(root, path)) { if (useStore.getState().grammarFaults[key]?.length) set([]); return []; }
   if (lastChecked.get(key) === text) return useStore.getState().grammarFaults[key] ?? [];
   try {
     const zones = await api.spellZones(text);

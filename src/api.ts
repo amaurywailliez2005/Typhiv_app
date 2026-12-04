@@ -50,10 +50,10 @@ export interface GitStatus {
   is_repo: boolean; branch: string; upstream: string | null; ahead: number; behind: number;
   files: FileStatus[]; has_remote: boolean; in_merge: boolean; identity_missing: boolean;
 }
-export interface Commit { hash: string; short: string; subject: string; body: string; author: string; date: string; tags: string[]; unpushed: boolean }
+export interface Commit { hash: string; short: string; subject: string; body: string; author: string; email: string; date: string; tags: string[]; unpushed: boolean }
 /** Les titres automatiques de Git/GitHub (« Merge remote-tracking branch… ») sont affichés dans la langue de l'interface. */
 const readable = (list: Commit[]): Commit[] => list.map((c) => ({ ...c, subject: friendlySubject(c.subject, currentLang()) }));
-export type Claims = Record<string, { who: string; since: string }>;
+export type Claims = Record<string, { who: string; since: string; login?: string }>;
 export interface PullOutcome { up_to_date: boolean; conflicts: string[]; message: string }
 export type Segment =
   | { type: "text"; text: string }
@@ -157,7 +157,7 @@ export const api = {
   githubReceivedInvitations: () => c<ReceivedInvitation[]>("github_received_invitations"),
   githubAnswerInvitation: (id: number, accept: boolean) => c<void>("github_answer_invitation", { id, accept }),
   claimsLoad: (rootPath: string) => c<Claims>("claims_load", { rootPath }),
-  claimsSet: (rootPath: string, path: string, claim: { who: string; since: string } | null, author: string) => c<Claims>("claims_set", { rootPath, path, claim, author }),
+  claimsSet: (rootPath: string, path: string, claim: { who: string; since: string; login?: string } | null, author: string) => c<Claims>("claims_set", { rootPath, path, claim, author }),
   gitIncoming: (rootPath: string) => c<Commit[]>("git_incoming", { rootPath }).then(readable),
   zipExport: (rootPath: string, dest: string, withGit: boolean) => c<number>("zip_export", { rootPath, dest, withGit }),
   zipImport: (zipPath: string, dest: string) => c<number>("zip_import", { zipPath, dest }),
@@ -185,7 +185,7 @@ export const api = {
   gitDeleteTag: (rootPath: string, name: string) => c<void>("git_delete_tag", { rootPath, name }),
   gitRestoreVersion: (rootPath: string, commit: string, force: boolean) => c<void>("git_restore_version", { rootPath, commit, force }),
   gitChangedBetween: (rootPath: string, a: string, b: string) => c<{ status: string; path: string }[]>("git_changed_between", { rootPath, a, b }),
-  gitFileActivity: (rootPath: string, limit: number) => c<{ path: string; status: string; author: string; date: string }[]>("git_file_activity", { rootPath, limit }),
+  gitFileActivity: (rootPath: string, limit: number) => c<{ path: string; status: string; author: string; email: string; date: string }[]>("git_file_activity", { rootPath, limit }),
   gitFileAt: (rootPath: string, commit: string, path: string) => c<string>("git_file_at", { rootPath, commit, path }),
   gitSetIdentity: (rootPath: string, name: string, email: string) => c<void>("git_set_identity", { rootPath, name, email }),
   gitPull: (rootPath: string) => c<PullOutcome>("git_pull", { rootPath }),
@@ -197,6 +197,7 @@ export const api = {
   gitAbortMerge: (rootPath: string) => c<void>("git_abort_merge", { rootPath }),
 
   githubLoginStart: (deleteAccess = false) => c<DeviceCode>("github_login_start", { deleteAccess }),
+  githubCanDelete: () => c<boolean>("github_can_delete"),
   githubDeleteRepo: (fullName: string) => c<void>("github_delete_repo", { fullName }),
   gitMaintenance: (rootPath: string) => c<[number, number]>("git_maintenance", { rootPath }),
   gitRepoSize: (rootPath: string) => c<number>("git_repo_size", { rootPath }),

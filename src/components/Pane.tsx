@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  closePane, closeTab, loadClaims, myName, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, locateInPreview, openProjectAt, openSecondPane, pickAndOpenProject, setActive,
+  closePane, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, locateInPreview, openProjectAt, openSecondPane, pickAndOpenProject, setActive,
   setCompileMode, setPref, setView,
 } from "../actions";
 import { currentLang } from "../i18n";
@@ -24,7 +24,6 @@ export function Pane({ index, root }: { index: number; root: string }) {
   const tplName = useStore((s) => s.templateOf[root]);
   const templateEdit = useStore((s) => s.templateEdit[root]);
   const claims = useStore((s) => s.claims[root]);
-  const me = myName();
   const bannerHiddenFor = useStore((s) => s.settings.prefs["templateBannerHidden"]);
   const bannerHidden = Array.isArray(bannerHiddenFor) && bannerHiddenFor.includes(root);
   const setBanner = (hide: boolean) => {
@@ -136,10 +135,10 @@ export function Pane({ index, root }: { index: number; root: string }) {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-line">
               {(() => {
                 const c = active ? claims?.[active] : undefined;
-                if (!c || c.who === me) return null;
+                if (!c || isMyClaim(c)) return null;
                 return (
                   <div role="alert" data-testid="claim-bar" className="flex flex-wrap items-center gap-2 border-b-2 border-bad bg-bad/15 px-3 py-1.5 text-[12px] font-medium text-bad">
-                    <span>{`✋ ${c.who} travaille sur ce fichier depuis le ${new Date(c.since).toLocaleDateString(currentLang())}. Parlez-lui avant de le modifier : vos changements risquent de se chevaucher.`}</span>
+                    <span>{`✋ ${claimWho(c)} travaille sur ce fichier depuis le ${new Date(c.since).toLocaleDateString(currentLang())}. Parlez-lui avant de le modifier : vos changements risquent de se chevaucher.`}</span>
                     <button className="ml-auto rounded border border-bad/60 px-2 py-0.5 hover:bg-bad/20" title="Relit les réservations en ligne" onClick={() => void loadClaims(root)}>↻ Vérifier</button>
                     <button className="rounded border border-bad/60 px-2 py-0.5 hover:bg-bad/20" title="Réserver ce fichier à votre nom (vos collègues seront prévenus)" onClick={() => void toggleClaim(root, active!)}>Prendre la main</button>
                   </div>

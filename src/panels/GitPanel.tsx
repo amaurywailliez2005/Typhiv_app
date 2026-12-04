@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   gitCommit, gitDeleteTag, gitDiscard, gitInit, gitPull, gitPush, gitRestoreVersion, gitSync, loadConflicts, openFile, saveSettingsPatch,
-  AUTO_VERSION_SUBJECT,
+  AUTO_VERSION_SUBJECT, setPref, setSimpleMode, simpleMinutes, syncNow,
 } from "../actions";
 import type { FileStatus } from "../api";
 import { useStore, type Project } from "../store";
-import { nickOf } from "./SharePanel";
+import { personName } from "../lib/people";
 import { Btn, cx, timeAgo } from "../components/ui";
 import { RefreshBtn } from "../components/Shell";
 
@@ -33,6 +33,8 @@ export function GitPanel({ project }: { project: Project }) {
   const [open, setOpen] = useState<string | null>(null);
 
   const syncBtn = useStore((s) => s.settings.prefs["syncButton"] === true);
+  const simple = useStore((s) => s.settings.prefs["gitSimple"] === true);
+  useStore((s) => s.settings.prefs["gitSimpleMin"]); // relit le délai quand il change
   const changes = useMemo(() => (git?.files ?? []).filter((f) => !f.conflicted), [git]);
   const conflicted = useMemo(() => (git?.files ?? []).filter((f) => f.conflicted), [git]);
   // Les fichiers qui n'existent plus dans la liste ne restent pas décochés
@@ -52,6 +54,7 @@ export function GitPanel({ project }: { project: Project }) {
   if (!git.is_repo) {
     return (
       <div className="space-y-3 px-3">
+        <ModeSwitch simple={simple} />
         <p className="text-dim">Ce dossier n'a pas encore d'historique. Activez-le pour pouvoir enregistrer des versions, y revenir et travailler à plusieurs.</p>
         <Btn kind="primary" onClick={() => void gitInit(root)}>Activer l'historique (Git)</Btn>
       </div>
@@ -77,8 +80,41 @@ export function GitPanel({ project }: { project: Project }) {
             ? { text: "Des changements ont été faits en ligne par d'autres personnes.", tone: "border-acc/60 bg-acc/10", action: ["Récupérer", () => void run("pull", () => gitPull(root))] }
             : { text: git.has_remote ? "Tout est à jour." : "Tout est enregistré. Ce projet n'est pas encore sur GitHub.", tone: "border-ok/50 bg-ok/10" };
 
+  const history = <History project={project} showAuto={showAuto} setShowAuto={setShowAuto} open={open} setOpen={setOpen} />;
+
+  if (simple) {
+    return (
+      <div className="space-y-4 px-3 pb-6">
+        <ModeSwitch simple />
+        <div className={cx("space-y-2 rounded border p-3", state.tone)}>
+          <div className="flex items-center justify-between text-[11px] text-dim"><span>⎇ {git.branch}</span><span className="flex items-center gap-2">{git.has_remote && !online && <span className="text-warn">Hors ligne</span>}<RefreshBtn /></span></div>
+          <div>{state.text}</div>
+          {conflicted.length > 0 || git.in_merge
+            ? state.action && <Btn kind="primary" disabled={!!busy} onClick={state.action[1]}>{state.action[0]}</Btn>
+            : <Btn kind="primary" className="w-full py-1.5" disabled={!!busy} onClick={() => void run("sync", () => syncNow(root))}>
+                {busy === "sync" ? "Synchronisation…" : git.has_remote ? "⇅ Synchroniser maintenant" : "Enregistrer une version maintenant"}
+              </Btn>}
+        </div>
+        <div className="space-y-1.5 text-[12px]">
+          <div className="flex items-center gap-2">
+            <span className="text-dim">Automatiquement toutes les</span>
+            <select value={String(simpleMinutes())} onChange={(e) => void setPref("gitSimpleMin", Number(e.target.value))} className="px-1 py-1 text-[12px]">
+              <option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option>
+            </select>
+          </div>
+          <p className="text-[11px] text-dim">{git.has_remote
+            ? "Typhive enregistre une version de votre travail et l'envoie sur GitHub, puis récupère celui des autres. Hors ligne, les versions restent sur l'ordinateur et partent au retour d'internet."
+            : "Typhive enregistre une version de votre travail sur cet ordinateur. Publiez le projet (panneau Partage) pour l'envoyer aussi sur GitHub."}</p>
+          {!git.has_remote && <Btn className="w-full" onClick={() => useStore.setState({ panel: "share" })}>Publier sur GitHub…</Btn>}
+        </div>
+        {history}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 px-3 pb-6">
+      <ModeSwitch simple={false} />
       <div className={cx("space-y-2 rounded border p-3", state.tone)}>
         <div className="flex items-center justify-between text-[11px] text-dim"><span>⎇ {git.branch}</span><span className="flex items-center gap-2">{git.has_remote && !online && <span className="text-warn">Hors ligne</span>}<RefreshBtn /></span></div>
         <div>{state.text}</div>
@@ -126,60 +162,86 @@ export function GitPanel({ project }: { project: Project }) {
       )}
       {!git.has_remote && <Btn className="w-full" onClick={() => useStore.setState({ panel: "share" })}>Publier sur GitHub…</Btn>}
 
-      <section>
-        <div className="mb-1 text-[11px] text-dim">Historique</div>
-        {project.log.map((c, i) => {
-          const auto = c.subject === AUTO_VERSION_SUBJECT && i > 0 && !c.tags.length;
-          if (auto && !showAuto) {
-            const prev = project.log[i - 1]!;
-            if (prev.subject === AUTO_VERSION_SUBJECT && !prev.tags.length && i - 1 > 0) return null;
-            let n = 0;
-            while (project.log[i + n] && project.log[i + n]!.subject === AUTO_VERSION_SUBJECT && !project.log[i + n]!.tags.length) n++;
-            return <button key={c.hash} className="w-full border-b border-line/60 py-1.5 text-left text-[11px] text-dim hover:text-fg" onClick={() => setShowAuto(true)}>▸ {n} version{n > 1 ? "s" : ""} automatique{n > 1 ? "s" : ""} (afficher)</button>;
-          }
-          return (
-          <div key={c.hash} className="border-b border-line/60">
-            <button className="w-full py-1.5 text-left" onClick={() => setOpen(open === c.hash ? null : c.hash)} aria-expanded={open === c.hash}>
-              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-                <span className="font-medium">{c.subject}</span>
-                {c.tags.map((t) => <span key={t} className="rounded bg-warn/20 px-1.5 text-[10px] text-warn">🏷 {t}</span>)}
-                {c.unpushed && git.has_remote && <span className="rounded bg-acc/20 px-1.5 text-[10px] text-acc">pas envoyée</span>}
-              </div>
-              <div className="text-[11px] text-dim"><span data-no-i18n>{nickOf(useStore.getState().settings.prefs, c.author)}</span> · {timeAgo(c.date)}{i === 0 && " · version actuelle"}</div>
-            </button>
-            {open === c.hash && (
-              <div className="space-y-2 pb-2">
-                {c.body && <p className="whitespace-pre-wrap text-[12px] text-dim">{c.body}</p>}
-                <div className="font-mono text-[10px] text-dim">{c.short}</div>
-                <div className="flex flex-wrap gap-1">
-                  <Btn onClick={() => void gitRestoreVersion(root, c.hash, c.short, c.subject)}>{i === 0 ? "Annuler les modifications en cours" : "Revenir à cette version"}</Btn>
-                  <Btn onClick={() => useStore.setState({ modal: { type: "compare", root, a: c.hash, b: i === 0 ? (project.log[1]?.hash ?? "") : "" } })}>Comparer…</Btn>
-                  <Btn onClick={() => useStore.setState({ modal: { type: "tag", root, commit: c.hash } })}>Étiqueter</Btn>
-                  {c.tags.map((t) => <Btn key={t} kind="ghost" onClick={() => void gitDeleteTag(root, t)}>Retirer « {t} »</Btn>)}
-                </div>
-              </div>
-            )}
-          </div>
-          );
-        })}
-        {showAuto && project.log.some((c) => c.subject === AUTO_VERSION_SUBJECT) && <button className="py-1 text-[11px] text-dim hover:text-fg" onClick={() => setShowAuto(false)}>▾ Replier les versions automatiques</button>}
-        {!project.log.length && <div className="text-dim">Aucune version pour l'instant. Modifiez un fichier, donnez un titre, puis enregistrez.</div>}
-      </section>
+      {history}
 
       <details className="border-t border-line pt-3">
         <summary className="cursor-pointer text-[11px] text-dim hover:text-fg">Plus d'options</summary>
         <div className="mt-2 space-y-2">
-          <div className="text-[11px] text-dim">Synchronisation automatique</div>
+          <div className="text-[11px] text-dim">Envoi et réception automatiques</div>
           <div className="flex items-center gap-2">
             <select value={settings.auto_sync_minutes} onChange={(e) => void saveSettingsPatch({ auto_sync_minutes: Number(e.target.value) })} className="px-1 py-1 text-[12px]">
               <option value={0}>Désactivée</option><option value={5}>Toutes les 5 min</option><option value={15}>Toutes les 15 min</option><option value={30}>Toutes les 30 min</option>
             </select>
             <Btn disabled={!!busy || !git.has_remote} onClick={() => void run("sync", () => gitSync(root))}>Synchroniser</Btn>
           </div>
-          <div className="text-[11px] text-dim">Récupère puis envoie vos versions. Ne crée jamais de version à votre place.</div>
+          <div className="text-[11px] text-dim">Récupère le travail des autres, puis envoie les versions que vous avez déjà enregistrées. À la différence du mode Simple, Typhive n'enregistre jamais de version à votre place : sans clic sur « Enregistrer », rien de nouveau ne part.</div>
           <Btn onClick={() => useStore.setState({ modal: { type: "identity" } })}>Mon nom et mon e-mail pour Git…</Btn>
         </div>
       </details>
     </div>
+  );
+}
+
+/** Choix du mode, en haut du panneau : « Simple » (Typhive gère tout) ou « Avancé » (vous choisissez chaque version). */
+function ModeSwitch({ simple }: { simple: boolean }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex rounded border border-line p-0.5 text-[12px]" role="radiogroup" aria-label="Mode Git">
+        <button role="radio" aria-checked={simple} className={cx("flex-1 rounded px-2 py-1", simple ? "bg-acc text-[var(--on-acc)]" : "text-dim hover:text-fg")} onClick={() => !simple && void setSimpleMode(true)}>Simple</button>
+        <button role="radio" aria-checked={!simple} className={cx("flex-1 rounded px-2 py-1", !simple ? "bg-acc text-[var(--on-acc)]" : "text-dim hover:text-fg")} onClick={() => simple && void setSimpleMode(false)}>Avancé</button>
+      </div>
+      <div className="text-[11px] text-dim">{simple ? "Typhive s'occupe de tout : versions et envoi automatiques." : "Vous choisissez quand enregistrer une version et quand l'envoyer."}</div>
+    </div>
+  );
+}
+
+function History({ project, showAuto, setShowAuto, open, setOpen }: {
+  project: Project; showAuto: boolean; setShowAuto: (v: boolean) => void; open: string | null; setOpen: (v: string | null) => void;
+}) {
+  const root = project.root;
+  const git = project.git!;
+  const prefs = useStore((s) => s.settings.prefs);
+  return (
+    <>
+        <section>
+          <div className="mb-1 text-[11px] text-dim">Historique</div>
+          {project.log.map((c, i) => {
+            const auto = c.subject === AUTO_VERSION_SUBJECT && i > 0 && !c.tags.length;
+            if (auto && !showAuto) {
+              const prev = project.log[i - 1]!;
+              if (prev.subject === AUTO_VERSION_SUBJECT && !prev.tags.length && i - 1 > 0) return null;
+              let n = 0;
+              while (project.log[i + n] && project.log[i + n]!.subject === AUTO_VERSION_SUBJECT && !project.log[i + n]!.tags.length) n++;
+              return <button key={c.hash} className="w-full border-b border-line/60 py-1.5 text-left text-[11px] text-dim hover:text-fg" onClick={() => setShowAuto(true)}>▸ {n} version{n > 1 ? "s" : ""} automatique{n > 1 ? "s" : ""} (afficher)</button>;
+            }
+            return (
+            <div key={c.hash} className="border-b border-line/60">
+              <button className="w-full py-1.5 text-left" onClick={() => setOpen(open === c.hash ? null : c.hash)} aria-expanded={open === c.hash}>
+                <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                  <span className="font-medium">{c.subject}</span>
+                  {c.tags.map((t) => <span key={t} className="rounded bg-warn/20 px-1.5 text-[10px] text-warn">🏷 {t}</span>)}
+                  {c.unpushed && git.has_remote && <span className="rounded bg-acc/20 px-1.5 text-[10px] text-acc">pas envoyée</span>}
+                </div>
+                <div className="text-[11px] text-dim"><span data-no-i18n>{personName(prefs, c.author, c.email)}</span> · {timeAgo(c.date)}{i === 0 && " · version actuelle"}</div>
+              </button>
+              {open === c.hash && (
+                <div className="space-y-2 pb-2">
+                  {c.body && <p className="whitespace-pre-wrap text-[12px] text-dim">{c.body}</p>}
+                  <div className="font-mono text-[10px] text-dim">{c.short}</div>
+                  <div className="flex flex-wrap gap-1">
+                    <Btn onClick={() => void gitRestoreVersion(root, c.hash, c.short, c.subject)}>{i === 0 ? "Annuler les modifications en cours" : "Revenir à cette version"}</Btn>
+                    <Btn onClick={() => useStore.setState({ modal: { type: "compare", root, a: c.hash, b: i === 0 ? (project.log[1]?.hash ?? "") : "" } })}>Comparer…</Btn>
+                    <Btn onClick={() => useStore.setState({ modal: { type: "tag", root, commit: c.hash } })}>Étiqueter</Btn>
+                    {c.tags.map((t) => <Btn key={t} kind="ghost" onClick={() => void gitDeleteTag(root, t)}>Retirer « {t} »</Btn>)}
+                  </div>
+                </div>
+              )}
+            </div>
+            );
+          })}
+          {showAuto && project.log.some((c) => c.subject === AUTO_VERSION_SUBJECT) && <button className="py-1 text-[11px] text-dim hover:text-fg" onClick={() => setShowAuto(false)}>▾ Replier les versions automatiques</button>}
+          {!project.log.length && <div className="text-dim">Aucune version pour l'instant. Modifiez un fichier, donnez un titre, puis enregistrez.</div>}
+        </section>
+    </>
   );
 }

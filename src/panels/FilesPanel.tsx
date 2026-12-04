@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from "react";
-import { imageCode, toggleClaim, myName, deleteEntry, importWithDialog, moveEntry, newFile, newFolder, openFile, renameEntry, setMainFile } from "../actions";
+import { imageCode, pathFromActive, toggleClaim, isMyClaim, claimWho, deleteEntry, importWithDialog, moveEntry, newFile, newFolder, openFile, renameEntry, setMainFile } from "../actions";
 import { editors } from "../lib/bridge";
+import { isSpellOff, spellOffList } from "../lib/spell-scope";
+import { setSpellOff } from "../spell-actions";
 import { buildTree, flatten } from "../lib/tree";
 import { isDirty, updateProject, useStore, type Project } from "../store";
 import { Btn, cx } from "../components/ui";
@@ -46,7 +48,8 @@ export function FilesPanel({ project }: { project: Project }) {
   const suppressClick = useRef(false);
 
   const claims = useStore((s) => s.claims[root]) ?? NO_CLAIMS;
-  const me = myName();
+  const offJoined = useStore((s) => spellOffList(s.settings.prefs, root).join("\n"));
+  const spellOff = useMemo(() => offJoined.split("\n").filter(Boolean), [offJoined]);
   const toggleDir = (path: string) =>
     updateProject(root, (p) => ({ selectedDir: p.selectedDir === path && !p.collapsed.includes(path) ? p.selectedDir : path, collapsed: p.collapsed.includes(path) ? p.collapsed.filter((x) => x !== path) : [...p.collapsed, path] }));
 
@@ -78,7 +81,7 @@ export function FilesPanel({ project }: { project: Project }) {
               <span className={cx("flex-1 truncate font-mono text-[12px]", entry.is_dir && "font-medium")} title={entry.path}>{name}</span>
               {!entry.is_dir && isDirty(project, entry.path) && <span className="text-warn">●</span>}
               {!entry.is_dir && claims[entry.path] && (
-                <span title={`${claims[entry.path]!.who} travaille sur ce fichier`} className={cx("max-w-[70px] truncate rounded px-1 text-[10px]", claims[entry.path]!.who === me ? "bg-acc/20 text-acc" : "bg-warn/25 text-warn")} data-no-i18n>✋ {claims[entry.path]!.who === me ? "moi" : claims[entry.path]!.who}</span>
+                <span title={`${claimWho(claims[entry.path]!)} travaille sur ce fichier`} className={cx("max-w-[70px] truncate rounded px-1 text-[10px]", isMyClaim(claims[entry.path]) ? "bg-acc/20 text-acc" : "bg-warn/25 text-warn")} data-no-i18n>✋ {isMyClaim(claims[entry.path]) ? "moi" : claimWho(claims[entry.path]!)}</span>
               )}
               {entry.kind === "typst" && (
                 <button title={isMain ? "Fichier principal" : "Définir comme fichier principal"} className={isMain ? "text-acc" : "text-dim opacity-0 hover:text-acc group-hover:opacity-100"}
@@ -87,10 +90,22 @@ export function FilesPanel({ project }: { project: Project }) {
               {!entry.is_dir && !isMain && (
                 <button title="Insérer dans le code" className="text-dim opacity-0 hover:text-acc group-hover:opacity-100" onClick={(e) => {
                   e.stopPropagation();
-                  const t = entry.kind === "typst" ? `#include "${entry.path}"\n` : entry.kind === "image" || entry.kind === "pdf" ? imageCode(root, entry.path, entry.path) + "\n" : `"${entry.path}"`;
+                  const rel = pathFromActive(root, entry.path);
+                  const t = entry.kind === "typst" ? `#include "${rel}"\n` : entry.kind === "image" || entry.kind === "pdf" ? imageCode(root, entry.path, entry.path) + "\n" : `"${rel}"`;
                   editors[root]?.insert(t);
                 }}>⤴</button>
               )}
+              {(entry.is_dir || entry.kind === "typst") && (() => {
+                const own = spellOff.includes(entry.is_dir ? entry.path + "/" : entry.path);
+                const off = own || isSpellOff(spellOff, entry.is_dir ? entry.path + "/" : entry.path);
+                return (
+                  <button title={off ? (entry.is_dir ? "Orthographe désactivée pour ce dossier : cliquer pour la réactiver" : "Orthographe désactivée pour ce fichier : cliquer pour la réactiver") : (entry.is_dir ? "Ne pas vérifier l'orthographe dans ce dossier" : "Ne pas vérifier l'orthographe de ce fichier")}
+                    aria-label={off ? "Réactiver l'orthographe" : "Désactiver l'orthographe"}
+                    className={cx("text-[10px] line-through decoration-2", off ? "text-warn" : "text-dim opacity-0 hover:text-acc group-hover:opacity-100")}
+                    disabled={off && !own}
+                    onClick={(e) => { e.stopPropagation(); void setSpellOff(root, entry.path, entry.is_dir); }} data-no-i18n>abc</button>
+                );
+              })()}
               {!entry.is_dir && <button title="Je travaille sur ce fichier : prévient vos collègues tout de suite, sans rien envoyer de votre travail" className="text-dim opacity-0 hover:text-acc group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); void toggleClaim(root, entry.path); }}>✋</button>}
               <button title="Renommer (double-clic)" className="text-dim opacity-0 hover:text-acc group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); void renameEntry(root, entry.path); }}>✎</button>
               <button title="Supprimer" className="text-dim opacity-0 hover:text-bad group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); void deleteEntry(root, entry.path); }}>✕</button>
@@ -103,7 +118,7 @@ export function FilesPanel({ project }: { project: Project }) {
         Glissez ici des images, PDF ou fichiers .typ depuis le bureau
         <div className="mt-1 text-[11px]">Ils seront copiés dans {project.selectedDir ? project.selectedDir + "/" : "assets/ (images, PDF) ou la racine (.typ)"}</div>
       </div>
-      <div className="px-3 pt-3 text-[11px] text-dim">★ fichier principal · ⤴ insérer dans le code · ✎ renommer · ✋ « je travaille dessus »</div>
+      <div className="px-3 pt-3 text-[11px] text-dim">★ fichier principal · ⤴ insérer dans le code · ✎ renommer · ✋ « je travaille dessus » · <span className="line-through">abc</span> sans orthographe</div>
     </div>
   );
 }

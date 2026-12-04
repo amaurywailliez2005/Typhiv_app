@@ -278,17 +278,12 @@ async fn archive(data: &Path, base: &str, name: &str, version: &str) -> Result<P
 /// Crée `parent/project_name` à partir d'un modèle du catalogue.
 pub async fn instantiate(data: &Path, base: &str, name: &str, version: &str, parent: &Path, project_name: &str) -> Result<PathBuf> {
     let project_name = project_name.trim();
-    if project_name.is_empty() || project_name.contains(['/', '\\']) || project_name == "." || project_name == ".." {
-        return Err(Error::msg("Nom de projet invalide"));
-    }
+    crate::project::folder_name(project_name)?;
     if !valid_name(name) || !valid_version(version) {
         return Err(Error::msg("Modèle inconnu."));
     }
     let info = load(data).items.into_iter().find(|t| t.name == name && t.version == version).ok_or_else(|| Error::msg("Modèle introuvable dans le catalogue local : actualisez la liste."))?;
-    let root = parent.join(project_name);
-    if root.exists() {
-        return Err(Error::msg(format!("Le dossier « {project_name} » existe déjà")));
-    }
+    let root = crate::project::new_project_dir(parent, project_name)?;
     let file = archive(data, base, name, version).await?;
     let written = std::fs::create_dir_all(parent).map_err(Error::from).and_then(|_| extract_template(&file, &info.template_path, &root));
     match written {

@@ -65,8 +65,11 @@ export interface Toast { id: number; kind: "info" | "error" | "success"; text: s
 export type Modal =
   | { type: "prompt"; title: string; label: string; initial: string; confirm: string; resolve: (v: string | null) => void }
   | { type: "confirm"; title: string; message: string; confirm: string; cancel?: string; danger: boolean; resolve: (v: boolean) => void }
-  | { type: "login"; deleteAccess?: boolean }
-  | { type: "git-manage" }
+  | { type: "choice"; title: string; message: string; options: ChoiceOption[]; resolve: (v: string | null) => void }
+  /** thenDelete : dépôt à supprimer juste après la connexion (« owner/nom ») */
+  | { type: "login"; deleteAccess?: boolean; thenDelete?: string }
+  /** pendingDelete : rouvre la confirmation de suppression de ce dépôt (après l’autorisation) */
+  | { type: "git-manage"; pendingDelete?: string }
   | { type: "welcome-new"; tpl?: string }
   | { type: "clone"; url?: string }
   | { type: "identity"; then?: () => void }
@@ -216,7 +219,7 @@ export function toast(kind: Toast["kind"], raw: string, action?: Toast["action"]
   const [text, ...rest] = raw.split("\n--\n");
   const details = rest.join("\n--\n") || undefined;
   // Une erreur d'identification propose directement de se reconnecter.
-  if (kind === "error" && !action && /reconnectez-vous|ne vous reconna|Dépôt introuvable/i.test(text)) {
+  if (kind === "error" && !action && /reconnectez-vous|ne vous reconna|pas connecté à GitHub|Dépôt introuvable/i.test(text)) {
     action = { label: "Se connecter", run: () => useStore.setState({ modal: { type: "login" } }) };
   }
   if (kind === "error") void api.logEvent("ERREUR", raw);
@@ -243,7 +246,13 @@ export const askText = (o: { title: string; label: string; initial?: string; con
     useStore.setState({ modal: { type: "prompt", title: o.title, label: o.label, initial: o.initial ?? "", confirm: o.confirm ?? "Valider", resolve } }),
   );
 
-export const askConfirm = (o: { title: string; message: string; confirm?: string; cancel?: string; danger?: boolean }) =>
+export interface ChoiceOption { id: string; label: string; kind?: "primary" | "plain" | "ghost" | "danger" }
+
+/** Question à plusieurs réponses. `null` si la fenêtre est fermée sans choisir (Échap, clic à côté). */
+export const askChoice = (o: { title: string; message: string; options: ChoiceOption[] }) =>
+  new Promise<string | null>((resolve) => useStore.setState({ modal: { type: "choice", ...o, resolve } }));
+
+export const askConfirm =(o: { title: string; message: string; confirm?: string; cancel?: string; danger?: boolean }) =>
   new Promise<boolean>((resolve) =>
     useStore.setState({ modal: { type: "confirm", title: o.title, message: o.message, confirm: o.confirm ?? "Confirmer", cancel: o.cancel, danger: o.danger ?? false, resolve } }),
   );

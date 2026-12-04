@@ -148,6 +148,20 @@ pub fn sanitize_git_config(text: &str) -> String {
     out
 }
 
+/// Nom libre pour un fichier dont le nom n'existe qu'en changeant la casse : « notes (2).typ », « notes (3).typ »…
+fn case_twin(rel: &Path, seen: &mut HashSet<String>) -> std::path::PathBuf {
+    let stem = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = rel.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut i = 2;
+    loop {
+        let c = rel.with_file_name(format!("{stem} ({i}){ext}"));
+        if seen.insert(c.to_string_lossy().replace('\\', "/").to_lowercase()) {
+            return c;
+        }
+        i += 1;
+    }
+}
+
 /// Ce que fabriquent macOS et Windows dans un zip sans faire partie du projet.
 fn is_zip_junk(p: &Path) -> bool {
     p.components().any(|c| {
@@ -180,6 +194,7 @@ pub(crate) fn extract_zip(zip_path: &Path, dest: &Path, strip_root: bool) -> Res
     let strip = if strip_root && !loose && tops.len() == 1 { tops.into_iter().next() } else { None };
     std::fs::create_dir_all(dest)?;
     let mut n = 0;
+    let mut seen: HashSet<String> = HashSet::new();
     for i in 0..za.len() {
         let mut f = za.by_index(i).map_err(zerr)?;
         let Some(mut rel) = f.enclosed_name() else { continue };
@@ -191,6 +206,10 @@ pub(crate) fn extract_zip(zip_path: &Path, dest: &Path, strip_root: bool) -> Res
         }
         if rel.as_os_str().is_empty() {
             continue;
+        }
+        // « Notes.typ » et « notes.typ » sont le même fichier sous Windows et macOS : le second reçoit « (2) ».
+        if !f.is_dir() && !seen.insert(rel.to_string_lossy().replace('\\', "/").to_lowercase()) {
+            rel = case_twin(&rel, &mut seen);
         }
         let out = dest.join(&rel);
         if f.is_dir() {

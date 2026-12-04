@@ -87,6 +87,11 @@ jobs:
             const fs = require("fs"); const v = process.argv[1];
             if (!/^\d+\.\d+\.\d+$/.test(v)) { console.error("Étiquette invalide : " + process.argv[1] + " (attendu vX.Y.Z)"); process.exit(1); }
             for (const f of ["src-tauri/tauri.conf.json", "package.json"]) { const j = JSON.parse(fs.readFileSync(f, "utf8")); j.version = v; fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n"); }
+            // Le numéro affiché dans Réglages et écrit dans le journal vient de Cargo.toml : il suit lui aussi l'étiquette.
+            const cargo = fs.readFileSync("Cargo.toml", "utf8");
+            const next = cargo.replace(/^version = "[^"]*"/m, `version = "${v}"`);
+            if (next === cargo && !cargo.includes(`version = "${v}"`)) { console.error("Numéro de version introuvable dans Cargo.toml"); process.exit(1); }
+            fs.writeFileSync("Cargo.toml", next);
           ' "$VERSION"
       # Les mises à jour automatiques ne sont produites que si une clé de signature existe.
       - name: Activer les fichiers de mise à jour signés

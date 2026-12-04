@@ -101,10 +101,11 @@ function AppMain() {
         <ActivityBar />
         {sidebarOpen && !home && (project || panel === "snippets") && (
           <aside className="flex w-[300px] shrink-0 flex-col border-r border-line bg-pane">
-            <div className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-dim">
+            <div className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-dim">
               {TITLES[panel]}{project && panes.length > 1 && <span className="ml-1 normal-case">· {project.name}</span>}
             </div>
-            <div className="min-h-0 flex-1 overflow-auto">
+            {/* pt-1 : laisse la place au contour de sélection (3 px) d'un champ placé tout en haut, sinon il est coupé. */}
+            <div className="min-h-0 flex-1 overflow-auto pt-1">
               {project ? (
                 panel === "files" ? <FilesPanel project={project} /> :
                 panel === "search" ? <SearchPanel project={project} /> :

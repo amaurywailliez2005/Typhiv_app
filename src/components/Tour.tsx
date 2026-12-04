@@ -36,6 +36,15 @@ export function frameOf(rect: { left: number; top: number; right: number; bottom
 
 const selector = (t?: string) => (t === "editor" ? ".cm-editor" : t ? `[data-tour="${t}"]` : null);
 
+/** Étape suivante (dir = 1) ou précédente (dir = -1) qui existe à l'écran ; null s'il n'y en a plus.
+ *  Une étape absente (pas de projet ouvert, mode local…) est sautée dans le sens où l'on va : « Précédent » recule vraiment. */
+export function stepAfter(from: number, dir: 1 | -1, has: (i: number) => boolean, n: number): number | null {
+  for (let i = from + dir; i >= 0 && i < n; i += dir) if (has(i)) return i;
+  return null;
+}
+
+const shown = (i: number) => { const sel = selector(STEPS[i]?.target); return !sel || !!document.querySelector(sel); };
+
 export function Tour() {
   const idx = useStore((s) => s.tour);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -44,11 +53,10 @@ export function Tour() {
   const [cardH, setCardH] = useState(220);
   useLayoutEffect(() => { if (card.current) setCardH(card.current.offsetHeight); });
 
-  // Une étape dont la cible n'existe pas (pas de projet ouvert, mode local…) est sautée.
+  // Une étape dont la cible n'existe pas (pas de projet ouvert, mode local…) est sautée, en avançant.
   useEffect(() => {
-    if (idx === null || !step) return;
-    const sel = selector(step.target);
-    if (sel && !document.querySelector(sel) && idx < STEPS.length - 1) useStore.setState({ tour: idx + 1 });
+    if (idx === null || !step || shown(idx)) return;
+    useStore.setState({ tour: stepAfter(idx, 1, shown, STEPS.length) ?? stepAfter(idx, -1, shown, STEPS.length) });
   }, [idx, step]);
 
   useLayoutEffect(() => {
@@ -61,7 +69,12 @@ export function Tour() {
 
   if (idx === null || !step) return null;
   const close = () => { useStore.setState({ tour: null }); void setPref("tourDone", true); };
-  const last = idx >= STEPS.length - 1;
+  const next = stepAfter(idx, 1, shown, STEPS.length);
+  const prev = stepAfter(idx, -1, shown, STEPS.length);
+  const last = next === null;
+  // Le compteur ne compte que les étapes visibles maintenant (sans projet ouvert : « 2 / 3 », pas « 7 / 8 »).
+  const visible = STEPS.map((_, i) => i).filter(shown);
+  const pos1 = visible.indexOf(idx) + 1;
   const W = 340;
   const pos = placeCard(rect, W, cardH, innerWidth, innerHeight);
   const frame = rect ? frameOf(rect, innerWidth, innerHeight) : null;
@@ -69,14 +82,14 @@ export function Tour() {
     <div className="fixed inset-0 z-[80]" role="dialog" aria-label="Visite guidée">
       {frame ? <div className="pointer-events-none absolute rounded-md ring-2 ring-acc" style={{ ...frame, boxShadow: "0 0 0 9999px rgba(0,0,0,.55)" }} /> : <div className="absolute inset-0 bg-black/55" />}
       <div ref={card} className="absolute rounded-lg border border-line bg-pane p-4 shadow-2xl" style={{ ...pos, width: W }}>
-        <div className="mb-1 text-[11px] text-dim" data-no-i18n>{idx + 1} / {STEPS.length}</div>
+        <div className="mb-1 text-[11px] text-dim" data-no-i18n>{pos1 || idx + 1} / {visible.length || STEPS.length}</div>
         <h3 className="text-[14px] font-semibold">{step.title}</h3>
         <p className="mt-1 text-[13px] text-dim">{step.text}</p>
         <div className="mt-3 flex items-center gap-2">
           <Btn kind="ghost" onClick={close}>Passer</Btn>
           <div className="ml-auto flex gap-2">
-            {idx > 0 && <Btn onClick={() => useStore.setState({ tour: idx - 1 })}>Précédent</Btn>}
-            <Btn kind="primary" onClick={() => (last ? close() : useStore.setState({ tour: idx + 1 }))}>{last ? "Terminer" : "Suivant"}</Btn>
+            {prev !== null && <Btn onClick={() => useStore.setState({ tour: prev })}>Précédent</Btn>}
+            <Btn kind="primary" onClick={() => (next === null ? close() : useStore.setState({ tour: next }))}>{last ? "Terminer" : "Suivant"}</Btn>
           </div>
         </div>
       </div>

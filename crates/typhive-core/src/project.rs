@@ -51,6 +51,21 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
     Ok(root.join(p))
 }
 
+/// Le chemin désigne-t-il le dossier de l'historique `.git` (ou son contenu) ? Windows ignore la casse et les points
+/// ou espaces finaux : « .GIT », « .git. » et « .git » sont le même dossier.
+pub fn is_history_path(rel: &str) -> bool {
+    let norm = normalize(&rel.replace('\\', "/"));
+    norm.split('/').next().map(|first| first.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git")).unwrap_or(false)
+}
+
+/// Chemin qu'un utilisateur peut modifier : dans le projet, et jamais dans l'historique Git.
+fn user_path(root: &Path, rel: &str) -> Result<PathBuf> {
+    if is_history_path(rel) {
+        return Err(Error::msg("Le dossier .git contient l'historique du projet : Typhive ne le modifie jamais directement."));
+    }
+    resolve(root, rel)
+}
+
 fn to_rel(root: &Path, abs: &Path) -> String {
     abs.strip_prefix(root)
         .unwrap_or(abs)
@@ -102,7 +117,7 @@ fn uses_crlf(p: &Path) -> bool {
 /// Enregistre un fichier texte sans jamais le laisser à moitié écrit. Si le fichier d'origine utilisait des fins de
 /// ligne CRLF (l'éditeur les normalise en LF), elles sont conservées : pas de faux changement ligne par ligne dans Git.
 pub fn write_text(root: &Path, rel: &str, content: &str) -> Result<()> {
-    let p = resolve(root, rel)?;
+    let p = user_path(root, rel)?;
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -124,7 +139,7 @@ pub fn save_new_bytes(root: &Path, rel: &str, bytes: &[u8]) -> Result<String> {
     };
     let mut candidate = rel.to_string();
     let mut n = 2;
-    while resolve(root, &candidate)?.exists() {
+    while user_path(root, &candidate)?.exists() {
         candidate = format!("{stem}-{n}{ext}");
         n += 1;
     }
@@ -137,7 +152,7 @@ pub fn save_new_bytes(root: &Path, rel: &str, bytes: &[u8]) -> Result<String> {
 }
 
 pub fn create_file(root: &Path, rel: &str, content: &str) -> Result<()> {
-    let p = resolve(root, rel)?;
+    let p = user_path(root, rel)?;
     if p.exists() {
         return Err(Error::msg(format!("« {rel} » existe déjà")));
     }
@@ -145,7 +160,7 @@ pub fn create_file(root: &Path, rel: &str, content: &str) -> Result<()> {
 }
 
 pub fn create_dir(root: &Path, rel: &str) -> Result<()> {
-    let p = resolve(root, rel)?;
+    let p = user_path(root, rel)?;
     if p.exists() {
         return Err(Error::msg(format!("« {rel} » existe déjà")));
     }
@@ -157,8 +172,8 @@ pub fn delete(root: &Path, rel: &str) -> Result<()> {
     let p = resolve(root, rel)?;
     // On raisonne sur le chemin normalisé : « ./.git », « . », « a/.. » ou « .git/ » ne contournent rien.
     let norm = normalize(&rel.replace('\\', "/"));
-    if norm.is_empty() || norm == ".git" || norm.starts_with(".git/") {
-        return Err(Error::msg("Suppression refusée"));
+    if norm.trim_end_matches(['.', ' ']).is_empty() || is_history_path(&norm) {
+        return Err(Error::msg("Suppression refusée : le projet lui-même et son historique (.git) ne se suppriment pas d'ici."));
     }
     if p.is_dir() {
         std::fs::remove_dir_all(p)?;
@@ -223,10 +238,13 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<Vec<String>> {
     if new.is_empty() {
         return Err(Error::msg("Nom vide"));
     }
-    let from = resolve(root, old)?;
-    let to = resolve(root, new)?;
+    let from = user_path(root, old)?;
+    let to = user_path(root, new)?;
     if !from.exists() {
         return Err(Error::msg(format!("« {old} » n'existe pas")));
+    }
+    if to != from && to.starts_with(&from) {
+        return Err(Error::msg(format!("Impossible de déplacer « {old} » dans lui-même : choisissez un autre dossier.")));
     }
     let case_only = to.exists() && same_entry(&from, &to);
     if to.exists() && !case_only {
@@ -338,8 +356,16 @@ pub fn import_paths(root: &Path, dest_dir: &str, sources: &[PathBuf]) -> Result<
     let dest = resolve(root, dest_dir)?;
     std::fs::create_dir_all(&dest)?;
     let mut created = vec![];
+    let dest_real = std::fs::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
     for src in sources {
         let name = src.file_name().ok_or_else(|| Error::msg("Nom de fichier invalide"))?;
+        // Copier « chapitres » dans « chapitres » (ou plus bas) recopierait sans fin ce qu'on vient de copier.
+        if src.is_dir() && std::fs::canonicalize(src).map(|s| dest_real.starts_with(&s)).unwrap_or(false) {
+            return Err(Error::msg(format!(
+                "Impossible de copier le dossier « {} » dans lui-même : choisissez un autre dossier de destination.",
+                name.to_string_lossy()
+            )));
+        }
         let target = unique_path(&dest.join(name));
         if src.is_dir() {
             for e in WalkDir::new(src) {
@@ -417,16 +443,44 @@ pub fn set_main_file(root: &Path, rel: &str) -> Result<()> {
     save_config(root, &ProjectConfig { main: Some(rel.to_string()), ..load_config(root) })
 }
 
+/// Nom de dossier valable sur tous les systèmes à partir du nom de projet choisi.
+/// Windows refuse `< > : " / \ | ? *`, les noms finissant par un point ou une espace et les noms réservés (`CON`, `NUL`,
+/// `COM1`…) : ces caractères deviennent `-`. Le nom complet reste utilisé tel quel dans le document (titre).
+/// La règle est la même partout, pour qu'un projet créé sur Mac ou Linux puisse être cloné sous Windows.
+pub fn folder_name(name: &str) -> Result<String> {
+    // Une barre oblique désignerait un sous-dossier : c'est refusé plutôt que deviné.
+    if name.contains(['/', '\\']) {
+        return Err(Error::msg("Nom de projet invalide : pas de / ni de \\ dans le nom."));
+    }
+    let cleaned: String = name.trim().chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '-' } else { c }).collect();
+    let mut cleaned = cleaned.trim_end_matches(['.', ' ']).trim().to_string();
+    if cleaned.is_empty() || cleaned.chars().all(|c| c == '-' || c == '.') {
+        return Err(Error::msg("Nom de projet invalide"));
+    }
+    let stem = cleaned.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        let at = cleaned.find('.').unwrap_or(cleaned.len());
+        cleaned.insert(at, '_');
+    }
+    Ok(cleaned)
+}
+
+/// Dossier du nouveau projet `name` dans `parent` : nom rendu sûr, et refus s'il existe déjà.
+pub fn new_project_dir(parent: &Path, name: &str) -> Result<PathBuf> {
+    let folder = folder_name(name)?;
+    let root = parent.join(&folder);
+    if root.exists() {
+        return Err(Error::msg(format!("Le dossier « {folder} » existe déjà")));
+    }
+    Ok(root)
+}
+
 /// Crée un nouveau projet prêt à l'emploi (dossier, main.typ, .gitignore).
 pub fn create_project(parent: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
-    if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
-        return Err(Error::msg("Nom de projet invalide"));
-    }
-    let root = parent.join(name);
-    if root.exists() {
-        return Err(Error::msg(format!("Le dossier « {name} » existe déjà")));
-    }
+    let root = new_project_dir(parent, name)?;
     std::fs::create_dir_all(root.join("assets"))?;
     std::fs::write(
         root.join("main.typ"),
@@ -877,14 +931,7 @@ pub fn set_template_flag(root: &Path, name: Option<String>) -> Result<()> {
 /// Copie le projet dans `parent/name` (sans `build/` ni `node_modules`) ; l'historique Git n'est copié que si `with_git`.
 /// La copie n'est jamais marquée « modèle ».
 pub fn duplicate(src: &Path, parent: &Path, name: &str, with_git: bool) -> Result<PathBuf> {
-    let name = name.trim();
-    if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
-        return Err(Error::msg("Nom de projet invalide"));
-    }
-    let dest = parent.join(name);
-    if dest.exists() {
-        return Err(Error::msg(format!("Le dossier « {name} » existe déjà")));
-    }
+    let dest = new_project_dir(parent, name)?;
     if dest.starts_with(src) {
         return Err(Error::msg("Choisissez un dossier en dehors du projet."));
     }

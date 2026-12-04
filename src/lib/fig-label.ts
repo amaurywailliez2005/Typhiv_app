@@ -17,7 +17,8 @@ export function uniqueLabel(base: string, used: Iterable<string>): string {
 /** Remplit un modèle de code d'image. Sans `{label}` ni étiquette finale, ` <{label}>` est ajouté pour que `@fig:nom` fonctionne toujours. */
 export function renderImageTemplate(tpl: string, vars: { name: string; path: string | null; label: string }): string {
   let t = tpl;
-  if (!t.includes("{label}") && !/<[\w:.-]+>\s*$/.test(t)) t = t.replace(/\s+$/, "") + " <{label}>";
-  t = t.split("{name}").join(vars.name).split("{label}").join(vars.label);
-  return vars.path === null ? t : t.split("{path}").join(vars.path);
+  // Une étiquette déjà écrite à la fin, même avec une variable (`<fig:{name}>`), n'est jamais doublée.
+  if (!t.includes("{label}") && !/<[\w:.{}-]+>\s*$/.test(t)) t =t.replace(/\s+$/, "") + " <{label}>";
+  // Un seul passage : un nom de fichier qui contient « {label} » ou « {path} » reste tel quel.
+  return t.replace(/\{(name|label|path)\}/g, (all, k: string) => (k === "name" ? vars.name : k === "label" ? vars.label : vars.path ?? all));
 }

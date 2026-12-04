@@ -2,8 +2,9 @@ export type Row = { kind: "same" | "add" | "del" | "mod"; left?: string; right?:
 
 /** Différence ligne à ligne (LCS), présentée en deux colonnes : les suppressions et ajouts voisins sont mis en face l'un de l'autre. */
 export function sideBySide(a: string, b: string): Row[] {
-  const x = a === "" ? [] : a.split("\n");
-  const y = b === "" ? [] : b.split("\n");
+  // Fins de ligne Windows (CRLF) ou non : même contenu, pas de fausse différence sur chaque ligne.
+  const x = a === "" ? [] : a.split(/\r?\n/);
+  const y = b === "" ? [] : b.split(/\r?\n/);
   // On retire le préfixe et le suffixe communs pour garder la table LCS petite.
   let s = 0;
   while (s < x.length && s < y.length && x[s] === y[s]) s++;

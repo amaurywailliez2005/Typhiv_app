@@ -43,8 +43,9 @@ export function Modals() {
   switch (modal.type) {
     case "prompt": return <PromptModal m={modal} />;
     case "confirm": return <ConfirmModal m={modal} />;
-    case "login": return <LoginModal deleteAccess={modal.deleteAccess} />;
-    case "git-manage": return <GitManageModal />;
+    case "choice": return <ChoiceModal m={modal} />;
+    case "login": return <LoginModal deleteAccess={modal.deleteAccess} thenDelete={modal.thenDelete} />;
+    case "git-manage": return <GitManageModal pendingDelete={modal.pendingDelete} />;
     case "welcome-new": return <NewProjectModal initialTpl={modal.tpl} />;
     case "clone": return <CloneModal initial={modal.url} />;
     case "identity": return <IdentityModal then={modal.then} />;
@@ -85,7 +86,21 @@ function ConfirmModal({ m }: { m: Extract<NonNullable<ReturnType<typeof useStore
   );
 }
 
-function LoginModal({ deleteAccess }: { deleteAccess?: boolean }) {
+function ChoiceModal({ m }: { m: Extract<NonNullable<ReturnType<typeof useStore.getState>["modal"]>, { type: "choice" }> }) {
+  const done = (r: string | null) => { close(); m.resolve(r); };
+  return (
+    <Dialog title={m.title} onClose={() => done(null)}>
+      <p className="mb-4 whitespace-pre-line text-dim">{m.message}</p>
+      <div className="flex flex-wrap justify-end gap-2">
+        {m.options.map((o, i) => (
+          <Btn key={o.id} autoFocus={i === m.options.length - 1} kind={o.kind ?? "ghost"} onClick={() => done(o.id)}>{o.label}</Btn>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+function LoginModal({ deleteAccess, thenDelete }: { deleteAccess?: boolean; thenDelete?: string }) {
   const settings = useStore((s) => s.settings);
   const [code, setCode] = useState<DeviceCode | null>(null);
   const [clientId, setClientId] = useState(settings.github_client_id ?? "");
@@ -97,7 +112,7 @@ function LoginModal({ deleteAccess }: { deleteAccess?: boolean }) {
   useEffect(() => {
     const un = listen<LoginEvent>("github-login", (e) => {
       const p = e.payload;
-      if (p.status === "done" && p.user) { useStore.setState({ user: p.user, modal: deleteAccess ? { type: "git-manage" } : null }); toast("success", `Connecté en tant que ${p.user.login}`); void afterLogin(); }
+      if (p.status === "done" && p.user) { useStore.setState({ user: p.user, modal: deleteAccess ? { type: "git-manage", pendingDelete: thenDelete } : null }); toast("success", `Connecté en tant que ${p.user.login}`); void afterLogin(); }
       else if (p.status !== "cancelled") { setCode(null); setErr(p.status === "expired" ? "Le code a expiré, recommencez." : p.error ?? "Échec de la connexion"); }
     });
     return () => { void un.then((f) => f()); void api.githubLoginCancel().catch(() => {}); };

@@ -23,6 +23,10 @@ const REMOTE_REF: &str = "refs/remotes/origin/typhive-claims";
 pub struct Claim {
     pub who: String,
     pub since: String,
+    /// Identifiant GitHub de la personne (vide pour les anciennes réservations, faites avant ce champ) :
+    /// c'est lui qui permet d'afficher le surnom donné dans les contacts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub login: String,
 }
 
 pub type Claims = BTreeMap<String, Claim>;

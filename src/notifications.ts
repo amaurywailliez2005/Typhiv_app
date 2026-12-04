@@ -1,6 +1,7 @@
 import { api, errMsg } from "./api";
 import { gitPull, loadClaims, refreshGit, requireOnline } from "./actions";
 import { getProject, toast, useStore, type Notice } from "./store";
+import { personName } from "./lib/people";
 
 const POLL_MS = 2 * 60_000;
 const FOCUS_MIN_GAP_MS = 20_000;
@@ -63,7 +64,8 @@ async function doPoll(manual: boolean): Promise<number> {
       const news = incoming.filter((c) => !seenCommits.has(c.hash));
       if (!news.length) continue;
       news.forEach((c) => seenCommits.add(c.hash));
-      const who = [...new Set(news.map((c) => c.author))];
+      const prefs = useStore.getState().settings.prefs;
+      const who = [...new Set(news.map((c) => personName(prefs, c.author, c.email)))];
       if (push({
         id: `commits:${root}:${news[0]!.hash}`, kind: "commits", root, time: news[0]!.date,
         title: `${who.join(", ")} ${news.length > 1 ? `a ajouté ${news.length} versions` : "a ajouté une version"} à « ${getProject(root)?.name ?? root} »`,
