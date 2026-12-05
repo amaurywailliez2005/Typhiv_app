@@ -5,6 +5,7 @@ import { Modals } from "./components/Modals";
 import { ActivityBar, Banners, CommandPalette, NoticesPanel, ProblemsPanel, SpellMenu, StatusBar, Toasts, Welcome } from "./components/Shell";
 import { cx } from "./components/ui";
 import { combo } from "./lib/shortcuts";
+import { blockPageZoom } from "./lib/pinch";
 import { findAction, readOverrides } from "./lib/keymap";
 import { runAction } from "./lib/run-action";
 import { FilesPanel } from "./panels/FilesPanel";
@@ -62,6 +63,9 @@ function AppMain() {
   const project = useStore((s) => (focusRoot ? s.projects[focusRoot] : undefined));
 
   useEffect(() => { void init(); }, []);
+
+  // Seuls l'aperçu et le code zooment (pincement, Ctrl + molette, Ctrl + « + » / « - ») : jamais toute la fenêtre.
+  useEffect(() => blockPageZoom(window), []);
 
   // Filet : la fenêtre elle-même ne défile jamais (seuls l'éditeur, l'aperçu et les panneaux ont leur propre défilement).
   useEffect(() => {

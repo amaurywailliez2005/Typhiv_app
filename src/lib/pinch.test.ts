@@ -65,3 +65,21 @@ describe("zoom par geste", () => {
     expect(zoom).toHaveBeenCalledTimes(1);
   });
 });
+
+import { blockPageZoom } from "./pinch";
+describe("la fenêtre entière ne zoome jamais", () => {
+  it("bloque Ctrl + molette / pincement et Ctrl + « + » / « - », laisse passer le reste et Ctrl + 0", () => {
+    const win = new EventTarget() as unknown as Window;
+    const off = blockPageZoom(win);
+    const fire = (type: string, props: Record<string, unknown>) => { const e = ev(type, props); win.dispatchEvent(e); return e.defaultPrevented; };
+    const key = { ctrlKey: true, metaKey: false, altKey: false };
+    expect(fire("wheel", { ctrlKey: true, deltaY: -5 })).toBe(true);
+    expect(fire("wheel", { ctrlKey: false, deltaY: 30 })).toBe(false); // défilement normal
+    expect(fire("keydown", { ...key, key: "+", code: "Equal" })).toBe(true);
+    expect(fire("keydown", { ...key, key: "-", code: "Digit6" })).toBe(true);
+    expect(fire("keydown", { ...key, key: "à", code: "Digit0" })).toBe(false); // Ctrl + 0 : remise à 100 % permise
+    expect(fire("keydown", { ...key, key: "s", code: "KeyS" })).toBe(false);
+    off();
+    expect(fire("wheel", { ctrlKey: true, deltaY: -5 })).toBe(false);
+  });
+});

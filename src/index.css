@@ -161,3 +161,9 @@ select, input, textarea { background: var(--bg); color: var(--fg); border: 1px s
 .cm-ai-bar button { border-radius: 4px; padding: 1px 8px; cursor: pointer; }
 .cm-ai-yes { background: var(--ok); color: var(--on-acc); }
 .cm-ai-no { background: var(--raise); color: var(--fg); border: 1px solid var(--line); }
+
+/* Écran tactile : pas de zoom de toute la fenêtre à deux doigts (l'aperçu et le code gèrent ce geste eux-mêmes). */
+html,
+body {
+  touch-action: pan-x pan-y;
+}

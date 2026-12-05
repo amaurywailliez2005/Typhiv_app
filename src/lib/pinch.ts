@@ -3,7 +3,7 @@
 //  - souris : Ctrl + molette ;
 //  - écran tactile (deux doigts sur l'écran) : deux « pointeurs » tactiles dont on suit l'écartement.
 // Le premier geste de chaque sorte est noté dans le journal (pour savoir ce que l'ordinateur envoie vraiment).
-import { pinchFactor } from "./zoom";
+import { pinchFactor, zoomKey } from "./zoom";
 
 export type ZoomFn = (factor: number, clientX: number, clientY: number) => void;
 
@@ -83,5 +83,25 @@ export function attachPinch(el: HTMLElement, onZoom: ZoomFn, log: (msg: string) 
     el.removeEventListener("pointercancel", onUp);
     el.removeEventListener("gesturestart", onGestureStart);
     el.removeEventListener("gesturechange", onGestureChange);
+  };
+}
+
+/**
+ * Le pincement du pavé tactile n'arrive à Typhive que si le zoom de WebView2 est activé (`zoomHotkeysEnabled`
+ * dans tauri.conf.json : Tauri coupe sinon le pincement en même temps). En échange, on empêche ici le zoom de
+ * TOUTE la fenêtre : Ctrl + molette / pincement et Ctrl + « + » / « - » ne font rien ailleurs que sur l'aperçu
+ * et le code (qui gèrent ces gestes eux-mêmes avant). Ctrl + 0 reste libre : il remet la fenêtre à 100 % au besoin.
+ */
+export function blockPageZoom(win: Pick<Window, "addEventListener" | "removeEventListener">): () => void {
+  const onWheel = (e: WheelEvent) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); };
+  const onKey = (e: KeyboardEvent) => {
+    const k = zoomKey(e);
+    if (k === "in" || k === "out") e.preventDefault();
+  };
+  win.addEventListener("wheel", onWheel as EventListener, { passive: false });
+  win.addEventListener("keydown", onKey as EventListener);
+  return () => {
+    win.removeEventListener("wheel", onWheel as EventListener);
+    win.removeEventListener("keydown", onKey as EventListener);
   };
 }
