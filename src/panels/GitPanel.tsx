@@ -91,7 +91,7 @@ export function GitPanel({ project }: { project: Project }) {
           <div>{state.text}</div>
           {conflicted.length > 0 || git.in_merge
             ? state.action && <Btn kind="primary" disabled={!!busy} onClick={state.action[1]}>{state.action[0]}</Btn>
-            : <Btn kind="primary" className="w-full py-1.5" disabled={!!busy} onClick={() => void run("sync", () => syncNow(root))}>
+            : <Btn kind="primary" className="w-full py-1.5" disabled={!!busy} onClick={() => void run("sync", () => syncNow(root, { confirmErrors: true }))}>
                 {busy === "sync" ? "Synchronisation…" : git.has_remote ? "⇅ Synchroniser maintenant" : "Enregistrer une version maintenant"}
               </Btn>}
         </div>
@@ -204,7 +204,14 @@ function History({ project, showAuto, setShowAuto, open, setOpen }: {
   return (
     <>
         <section>
-          <div className="mb-1 text-[11px] text-dim">Historique</div>
+          <div className="mb-1 flex items-center text-[11px] text-dim">
+            <span className="flex-1">Historique</span>
+            {project.log.some((c, i) => i > 0 && c.subject === AUTO_VERSION_SUBJECT && !c.tags.length) && (
+              <button className="hover:text-fg" aria-expanded={showAuto} onClick={() => setShowAuto(!showAuto)}>
+                {showAuto ? "▾ Replier les versions automatiques" : "▸ Afficher les versions automatiques"}
+              </button>
+            )}
+          </div>
           {project.log.map((c, i) => {
             const auto = c.subject === AUTO_VERSION_SUBJECT && i > 0 && !c.tags.length;
             if (auto && !showAuto) {

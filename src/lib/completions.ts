@@ -55,9 +55,9 @@ const completions = FUNCS.map(([name, tpl, detail]) =>
   snippetCompletion(tpl, { label: "#" + name, detail, type: "function", boost: name === "set" || name === "image" || name === "table" ? 2 : 0 }),
 );
 
-/** Complétion des fonctions Typst et des chemins de fichiers du projet à l'intérieur des guillemets. */
-export function typstCompletions(getFiles: () => string[]): CompletionSource {
-  return (ctx) => {
+/** Complétion des fonctions Typst (et de celles du projet, en tête) et des chemins de fichiers à l'intérieur des guillemets. */
+export function typstCompletions(getFiles: () => string[], getFns?: () => Promise<ProjectFn[]>): CompletionSource {
+  return async (ctx) => {
     const line = ctx.state.doc.lineAt(ctx.pos);
     const before = line.text.slice(0, ctx.pos - line.from);
     const inPath = /(include|import|image|bibliography|read|csv|json|yaml|toml|xml)\s*\(?\s*"([^"]*)$/.exec(before);
@@ -73,7 +73,8 @@ export function typstCompletions(getFiles: () => string[]): CompletionSource {
     }
     const word = ctx.matchBefore(/#[\w-]*/);
     if (!word || (word.from === word.to && !ctx.explicit)) return null;
-    return { from: word.from, options: completions, validFor: /^#[\w-]*$/ };
+    const mine = getFns ? projectFnCompletions(await getFns().catch(() => [])) : [];
+    return { from: word.from, options: [...mine, ...completions], validFor: /^#[\w-]*$/ };
   };
 }
 
@@ -96,4 +97,62 @@ export function refCompletions(get: () => RefReport | undefined): CompletionSour
     if (!opts.length) return null;
     return { from, options: opts, validFor: /^[\w:.-]*$/ };
   };
+}
+
+// ───────── fonctions définies dans le projet (#let nom(…) = …) ─────────
+
+/** Découpe « a, b: (1, 2), c: "x, y" » aux virgules de premier niveau (pas dans les parenthèses ni les guillemets). */
+export function splitParams(params: string): string[] {
+  const out: string[] = [];
+  let depth = 0, inStr = false, cur = "";
+  for (let i = 0; i < params.length; i++) {
+    const c = params[i]!;
+    if (inStr) { cur += c; if (c === "\\") cur += params[++i] ?? ""; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (c === "," && depth === 0) { if (cur.trim()) out.push(cur.trim()); cur = ""; continue; }
+    cur += c;
+  }
+  if (cur.trim() && cur.trim() !== "…") out.push(cur.trim().replace(/\s*…$/, ""));
+  return out;
+}
+
+/** Accolades échappées : dans un modèle CodeMirror, `${…}` / `#{…}` marquent les champs à remplir. */
+const escTpl = (s: string) => s.replace(/[{}]/g, (c) => "\\" + c);
+
+/**
+ * Modèle à insérer pour une fonction du projet : les paramètres sans valeur par défaut deviennent des champs à
+ * remplir (Tab pour passer au suivant). Les paramètres facultatifs (`nom: défaut`) ne sont insérés que s'il n'y a
+ * qu'eux ; ils restent visibles dans la description de la suggestion.
+ */
+export function fnSnippet(name: string, params: string): string {
+  const ps = splitParams(params);
+  const required = ps.filter((p) => !p.includes(":") && !p.startsWith(".."));
+  const named = ps.filter((p) => p.includes(":"));
+  const fields = required.length
+    ? required.map((p) => "${" + escTpl(p) + "}")
+    : named.map((p) => { const i = p.indexOf(":"); return escTpl(p.slice(0, i).trim()) + ": ${" + escTpl(p.slice(i + 1).trim()) + "}"; });
+  return `#${escTpl(name)}(${fields.join(", ")})`;
+}
+
+export interface ProjectFn { name: string; params: string; file: string; line: number; doc: string }
+
+/** Suggestions pour les fonctions du projet (en tête de liste) : `#todo-box` → `#todo-box(${body})`. */
+export function projectFnCompletions(fns: ProjectFn[]): Completion[] {
+  return fns.map((f) =>
+    snippetCompletion(fnSnippet(f.name, f.params), {
+      label: "#" + f.name,
+      detail: `(${f.params}) · ${f.file}`,
+      info: () => {
+        const d = document.createElement("div");
+        d.textContent = `#${f.name}(${f.params})${f.doc ? "\n\n" + f.doc : ""}\n\n${f.file}:${f.line}`;
+        d.style.whiteSpace = "pre-wrap";
+        d.style.maxWidth = "360px";
+        return d;
+      },
+      type: "function",
+      boost: 5,
+    }),
+  );
 }

@@ -69,7 +69,7 @@ function General() {
           onBlur={(e) => void setPref("templateRepos", e.target.value.split("\n").map((l) => l.trim()).filter(Boolean))} />
       </Field>
       <label className="flex items-center gap-2"><input type="checkbox" checked={s.prefs["templateDefaultRepo"] !== false} onChange={(e) => void setPref("templateDefaultRepo", e.target.checked)} /> Inclure les modèles officiels de Typhive</label>
-      <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={s.prefs["grammarOn"] === true} onChange={(e) => { const wanted = e.target.checked; void (async () => {
+      <label className={cx("flex items-start gap-2", s.prefs["spellEnabled"] === false && "opacity-50")}><input type="checkbox" className="mt-1" disabled={s.prefs["spellEnabled"] === false} checked={s.prefs["spellEnabled"] !== false && s.prefs["grammarOn"] === true} onChange={(e) => { const wanted = e.target.checked; void (async () => {
         if (wanted) {
           const ok = await askConfirm({ title: "Correction de grammaire en ligne", message: "Pour vérifier la grammaire, le texte de vos documents (sans le code) est envoyé au service LanguageTool (languagetool.org) via Internet. N'activez pas cette option pour un document confidentiel. Vous pouvez aussi indiquer votre propre serveur LanguageTool ci-dessous.", confirm: "Activer" });
           useStore.setState({ modal: { type: "settings" } }); // la question a pris la place des Réglages : on les rouvre
@@ -180,7 +180,8 @@ function Language() {
             {SPELL_LANGS.map((l) => <option key={l} value={l}>{UI_LANGS.find((x) => x[0] === l)?.[1]}</option>)}
           </select>
         </Field>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={prefs["spellAutocorrect"] === true} onChange={(e) => set({ spellAutocorrect: e.target.checked })} />Corriger automatiquement les fautes évidentes en tapant <span className="text-dim">(désactivé par défaut)</span></label>
+        <label className={cx("flex items-center gap-2", prefs["spellEnabled"] === false && "opacity-50")}><input type="checkbox" disabled={prefs["spellEnabled"] === false} checked={prefs["spellEnabled"] !== false && prefs["spellAutocorrect"] === true} onChange={(e) => set({ spellAutocorrect: e.target.checked })} />Corriger automatiquement les fautes évidentes en tapant <span className="text-dim">(désactivé par défaut)</span></label>
+        {prefs["spellEnabled"] === false && <p className="text-[11px] text-dim">Orthographe désactivée : ni soulignement, ni correction automatique, ni vérification de la grammaire.</p>}
         <p className="text-[11px] text-dim">Les dictionnaires français, anglais et allemand sont inclus : aucune connexion n'est nécessaire.</p>
       </section>
       <section className="space-y-2">

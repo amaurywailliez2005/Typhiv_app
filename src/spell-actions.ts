@@ -9,7 +9,8 @@ const DICT_FILE = ".typhive-dictionary.json";
 const prefs = () => useStore.getState().settings.prefs;
 
 export const spellEnabled = () => prefs()["spellEnabled"] !== false;
-export const spellAutocorrect = () => prefs()["spellAutocorrect"] === true;
+/** Correction automatique : seulement si l'orthographe elle-même est activée. */
+export const spellAutocorrect = () => spellEnabled() && prefs()["spellAutocorrect"] === true;
 
 /** Orthographe et grammaire coupées pour ce fichier (ou l'un de ses dossiers) de ce projet ? */
 export const spellOffFor = (root: string, path: string) => isSpellOff(spellOffList(prefs(), root), path);
@@ -131,7 +132,8 @@ export function warmSpelling() {
 
 // ───────────── grammaire (en ligne, LanguageTool) ─────────────
 
-export const grammarEnabled = () => prefs()["grammarOn"] === true;
+/** Grammaire : coupée elle aussi quand l'orthographe est désactivée. */
+export const grammarEnabled = () => spellEnabled() && prefs()["grammarOn"] === true;
 const grammarUrl = () => (typeof prefs()["grammarUrl"] === "string" && (prefs()["grammarUrl"] as string).trim() ? (prefs()["grammarUrl"] as string).trim() : null);
 const ignoredRules = () => (prefs()["grammarIgnored"] as string[] | undefined) ?? [];
 const LT_LANG: Record<string, string> = { fr: "fr", en: "en-US", de: "de-DE" };

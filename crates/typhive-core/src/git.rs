@@ -554,6 +554,22 @@ impl Git {
         Ok(())
     }
 
+    /// Envoie une étiquette sur le dépôt en ligne tout de suite, même si la version étiquetée y est déjà
+    /// (sans cela, elle ne partirait qu'avec le prochain envoi de nouvelles versions). `remove` : la retire du dépôt
+    /// en ligne (une étiquette déjà absente en ligne n'est pas une erreur).
+    pub fn share_tag(&self, name: &str, remove: bool) -> Result<()> {
+        no_option(name)?;
+        if name.contains(char::is_whitespace) || name.contains(':') {
+            return Err(Error::Git(format!("Nom d'étiquette invalide : « {name} »")));
+        }
+        let spec = if remove { format!(":refs/tags/{name}") } else { format!("refs/tags/{name}") };
+        let (ok, _, err) = self.exec(&["push", "origin", &spec], true)?;
+        if ok || (remove && err.to_lowercase().contains("remote ref does not exist")) {
+            return Ok(());
+        }
+        Err(Error::Git(clean_error(&err)))
+    }
+
     /// Fichiers qui diffèrent entre `a` et `b` (`b` vide = dossier de travail actuel).
     pub fn changed_between(&self, a: &str, b: &str) -> Result<Vec<Changed>> {
         no_option(a)?;

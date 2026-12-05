@@ -124,7 +124,7 @@ export function Editor({ root, path }: { root: string; path: string }) {
     EditorView.lineWrapping, EditorState.tabSize.of(2), typstLanguage, typstHighlight,
     autocompletion({
       maxRenderedOptions: 40, tooltipClass: () => "typhive-ac",
-      override: [typstCompletions(() => (useStore.getState().projects[root]?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path)), refCompletions(() => refsCache[root])],
+      override: [typstCompletions(() => (useStore.getState().projects[root]?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path), () => projectFns(root, () => unsavedOf(root))), refCompletions(() => refsCache[root])],
     }),
     keymap.of([
       {

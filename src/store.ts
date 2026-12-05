@@ -6,14 +6,16 @@ import type { AppInfo, Commit, Diag, Entry, GhUser, GitStatus, PreviewHit, Segme
 export type View = "both" | "code" | "preview";
 export interface Notice {
   id: string;
-  kind: "invitation" | "commits";
+  kind: "invitation" | "commits" | "claim";
   title: string;
   detail: string;
   time: string;
   /** invitation GitHub reçue */
   invitation?: { id: number; repo: string; clone_url: string };
-  /** nouvelles versions : dossier concerné */
+  /** nouvelles versions ou réservation : dossier concerné */
   root?: string;
+  /** réservation : fichier concerné */
+  path?: string;
 }
 
 export type Panel = "files" | "search" | "git" | "snippets" | "symbols" | "refs" | "comments" | "spell" | "outline" | "share" | "format" | "ai";

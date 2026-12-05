@@ -206,6 +206,8 @@ export const api = {
   gitCreateTag: (rootPath: string, name: string, commit: string, message: string | null) =>
     c<void>("git_create_tag", { rootPath, name, commit, message }),
   gitDeleteTag: (rootPath: string, name: string) => c<void>("git_delete_tag", { rootPath, name }),
+  /** Envoie (ou retire, `remove`) une étiquette sur GitHub tout de suite. */
+  gitShareTag: (rootPath: string, name: string, remove: boolean) => c<void>("git_share_tag", { rootPath, name, remove }),
   gitRestoreVersion: (rootPath: string, commit: string, force: boolean) => c<void>("git_restore_version", { rootPath, commit, force }),
   gitChangedBetween: (rootPath: string, a: string, b: string) => c<{ status: string; path: string }[]>("git_changed_between", { rootPath, a, b }),
   gitFileActivity: (rootPath: string, limit: number) => c<{ path: string; status: string; author: string; email: string; date: string }[]>("git_file_activity", { rootPath, limit }),

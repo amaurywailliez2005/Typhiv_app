@@ -910,6 +910,13 @@ async fn git_delete_tag(root_path: String, name: String) -> Result<()> {
     blocking(move || Git::new(root(&root_path)).delete_tag(&name)).await
 }
 
+/// Envoie (ou retire, `remove`) une étiquette sur GitHub tout de suite.
+#[tauri::command]
+async fn git_share_tag(state: S<'_>, root_path: String, name: String, remove: bool) -> Result<()> {
+    let g = git_net(&state, &root_path);
+    blocking(move || g.share_tag(&name, remove)).await
+}
+
 #[tauri::command]
 async fn git_restore_version(root_path: String, commit: String, force: bool) -> Result<()> {
     blocking(move || Git::new(root(&root_path)).restore_version(&commit, force)).await
@@ -1442,7 +1449,7 @@ pub fn run() {
             delete_entry, open_in_system, rename_entry, import_paths, get_main_file, set_main_file, search_project, replace_project,
             outline_document, compile, export_pdf, export_pages, zip_export, zip_import, log_tail, grammar_check, updater_check, updater_install, template_list, template_refresh, universe_list, universe_refresh, universe_thumb, snippet_catalog, template_create, template_save, template_delete, template_rename, template_duplicate, template_preview, template_path, template_touch, prefetch_packages, backup_now, backup_list, backup_restore, github_received_invitations, github_answer_invitation, git_incoming, claims_load, claims_set, spell_zones, hover_info, definition_at, rename_label, project_duplicate, project_template_get, project_template_set, format_typst, read_external_text, write_external_text, bib_analyze, bib_add, bib_doi, scan_comments, clean_comments, export_clean_zip, save_pasted_image, list_fonts, check_files, reduce_images, preview_click, preview_locate, preview_search,
             git_status, git_init, git_stage, git_stage_all, git_unstage, git_discard, git_commit, git_log, git_diff,
-            git_create_tag, git_delete_tag, git_restore_version, git_file_at, git_changed_between, git_file_activity, git_set_identity, git_pull, git_push,
+            git_create_tag, git_delete_tag, git_share_tag, git_restore_version, git_file_at, git_changed_between, git_file_activity, git_set_identity, git_pull, git_push,
             git_conflict_segments, git_resolve_conflicts, git_resolve_side, git_finish_merge, git_abort_merge,
             github_login_start, github_login_cancel, github_token_login, github_user, github_user_cached, github_logout, github_accounts, github_switch,
             github_publish, github_list_repos, github_can_delete, github_delete_repo, ai_key_set, ai_key_status, ai_chat, ai_prompt, ai_models, project_functions, git_maintenance, git_repo_size, git_clean_preview, git_clean_untracked, git_remove_remote, git_remove_repo, github_clone, github_repo_info, github_set_visibility,

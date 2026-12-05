@@ -1,7 +1,9 @@
 import { api, errMsg } from "./api";
-import { gitPull, loadClaims, refreshGit, requireOnline } from "./actions";
+import { t } from "./i18n";
+import { claimWho, gitPull, isMyClaim, loadClaims, refreshGit, requireOnline } from "./actions";
 import { getProject, toast, useStore, type Notice } from "./store";
 import { personName } from "./lib/people";
+import { freshNotices, newClaims } from "./lib/notices";
 
 const POLL_MS = 2 * 60_000;
 const FOCUS_MIN_GAP_MS = 20_000;
@@ -56,7 +58,16 @@ async function doPoll(manual: boolean): Promise<number> {
   for (const root of useStore.getState().panes) {
     const g = getProject(root)?.git;
     if (!g?.is_repo || !g.has_remote) continue;
-    await loadClaims(root); // qui travaille sur quel fichier : relu à chaque vérification
+    // Qui travaille sur quel fichier : relu à chaque vérification ; une nouvelle réservation d'un collègue est annoncée.
+    const before = useStore.getState().claims[root];
+    await loadClaims(root);
+    for (const [path, c] of newClaims(before, useStore.getState().claims[root] ?? {}, isMyClaim)) {
+      if (push({
+        id: `claim:${root}:${path}:${c.since}`, kind: "claim", root, path, time: c.since,
+        title: t("✋ {who} travaille maintenant sur « {path} »", { who: claimWho(c), path }),
+        detail: t("Projet « {name} » : parlez-lui avant de modifier ce fichier.", { name: getProject(root)?.name ?? root }),
+      }, !manual)) fresh++;
+    }
     if (g.in_merge) continue;
     try {
       const incoming = await api.gitIncoming(root);
@@ -83,6 +94,11 @@ async function doPoll(manual: boolean): Promise<number> {
 
 export function startNotifications() {
   if (timer) return;
+  // Versions déjà récupérées (à la main, en mode simple ou par la synchronisation automatique) : l'annonce disparaît.
+  useStore.subscribe((s) => {
+    const kept = freshNotices(s.notices, (root) => s.projects[root]?.git?.behind, (root) => s.claims[root]);
+    if (kept.length !== s.notices.length) useStore.setState({ notices: kept });
+  });
   setTimeout(() => void pollNotifications(), 4000);
   timer = setInterval(() => void pollNotifications(), POLL_MS);
   // En revenant sur la fenêtre (après avoir travaillé ailleurs), on revérifie tout de suite plutôt que d'attendre.

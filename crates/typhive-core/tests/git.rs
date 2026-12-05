@@ -754,3 +754,30 @@ fn a_claim_needs_a_single_network_exchange_when_nothing_changed_meanwhile() {
     eprintln!("réservation directe : {quick:?} ; lecture + réservation : {slow:?}");
     assert_eq!(ga.claims_load().len(), 3);
 }
+
+#[test]
+fn a_tag_on_an_already_sent_version_reaches_colleagues_and_its_removal_too() {
+    let (d, ga, gb) = setup_two_clones();
+    let bare = d.path().join("remote.git");
+    let remote_tags = || {
+        let out = std::process::Command::new("git").arg("--git-dir").arg(&bare).args(["tag", "-l"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    // Camille étiquette la version déjà envoyée : rien de nouveau à envoyer, l'étiquette part quand même.
+    let head = ga.log(1).unwrap()[0].hash.clone();
+    ga.create_tag("rendu-v1", &head, Some("Version rendue au prof")).unwrap();
+    assert!(remote_tags().is_empty(), "avant : seulement sur l'ordinateur");
+    ga.share_tag("rendu-v1", false).unwrap();
+    assert_eq!(remote_tags(), vec!["rendu-v1".to_string()]);
+    // Malik la voit après une simple récupération.
+    gb.pull().unwrap();
+    assert!(gb.log(5).unwrap().iter().any(|c| c.tags.contains(&"rendu-v1".to_string())));
+    // Camille la supprime : elle disparaît aussi en ligne ; la retirer une 2e fois n'est pas une erreur.
+    ga.delete_tag("rendu-v1").unwrap();
+    ga.share_tag("rendu-v1", true).unwrap();
+    assert!(remote_tags().is_empty());
+    ga.share_tag("rendu-v1", true).unwrap();
+    // Noms dangereux refusés.
+    assert!(ga.share_tag("-d", false).is_err());
+    assert!(ga.share_tag("a:b", false).is_err());
+}

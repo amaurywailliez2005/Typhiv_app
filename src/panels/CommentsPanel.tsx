@@ -94,7 +94,7 @@ export function CleanCommentsModal({ root, onClose }: { root: string; onClose: (
     setBusy(true);
     try {
       if (how === "commit") {
-        const ok = await gitCommit(root, "Version avant nettoyage des commentaires", "");
+        const ok = await gitCommit(root, "Version avant nettoyage des commentaires", "", [], false);
         if (!ok && useStore.getState().projects[root]?.git?.identity_missing) return;
       } else if (how === "zip") {
         const dest = await saveDialog({ title: t("Copie propre du projet (sans les commentaires choisis)"), defaultPath: `${dirname(root)}/${basename(root)}-propre.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });

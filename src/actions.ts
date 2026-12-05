@@ -16,6 +16,7 @@ import { personName } from "./lib/people";
 import { loadSession, restorable, saveSession } from "./lib/session";
 import { accountOfProject, accountToSwitchTo, withProjectAccount } from "./lib/accounts";
 import { currentLang, detectLang, setLang, startI18n, t, type UiLang } from "./i18n";
+import { withoutTeamNotices } from "./lib/notices";
 import { leaveQuestion } from "./lib/leave";
 import { startNotifications } from "./notifications";
 import { followSpellOffRename, loadProjectWords, warmSpelling } from "./spell-actions";
@@ -466,8 +467,9 @@ export const NOT_SIGNED_IN = "Vous n'êtes pas connecté à GitHub dans Typhive 
  * autres puis envoie. Hors ligne, la version reste sur l'ordinateur et partira à la prochaine synchronisation.
  * `silent` : appel automatique (pas de message quand tout va bien). Renvoie `true` si tout ce qui était possible a réussi.
  */
-export async function syncNow(root: string, opts: { silent?: boolean; push?: boolean; subject?: string } = {}): Promise<boolean> {
+export async function syncNow(root: string, opts: { silent?: boolean; push?: boolean; subject?: string; confirmErrors?: boolean } = {}): Promise<boolean> {
   if (syncing.has(root)) return true;
+  if (opts.confirmErrors && !(await okDespiteErrors(root, "send"))) return false;
   syncing.add(root);
   lastSimple.set(root, Date.now());
   const say = (kind: "info" | "success" | "error", text: string) => { if (!opts.silent || kind === "error") toast(kind, text); };
@@ -510,6 +512,7 @@ export async function syncNow(root: string, opts: { silent?: boolean; push?: boo
       const after = await api.gitStatus(root);
       if (after.ahead > 0 || !after.upstream) await api.gitPush(root);
       say("success", pulled.up_to_date ? "Synchronisé avec GitHub" : "Synchronisé : les changements des autres ont été récupérés");
+      useStore.setState((st) => ({ notices: withoutTeamNotices(st.notices, root) })); // synchronisé : annonces lues
     } else if (g.has_remote && !online) {
       if (made) say("info", "Hors ligne : version enregistrée sur l'ordinateur. Elle sera envoyée sur GitHub au retour d'internet.");
     } else if (made) {
@@ -1096,14 +1099,37 @@ export async function gitDiscard(root: string, path: string) {
   if (await guard(async () => { await api.gitDiscard(root, path); return true; })) await reloadAll(root);
 }
 
-export async function gitCommit(root: string, subject: string, body = "", exclude: string[] = []): Promise<boolean> {
+/** Nombre d'erreurs de compilation actuelles du projet (0 si pas encore compilé). */
+export function compileErrorCount(root: string): number {
+  const c = getProject(root)?.compile;
+  return c ? c.diagnostics.filter((d) => d.severity === "error").length : 0;
+}
+
+/**
+ * Avant d'enregistrer ou d'envoyer une version à la demande de l'utilisateur : si le document ne compile pas,
+ * on demande s'il est sûr (les collègues récupéreraient un document cassé). Jamais pour les versions automatiques.
+ */
+export async function okDespiteErrors(root: string, what: "save" | "send"): Promise<boolean> {
+  const n = compileErrorCount(root);
+  if (!n) return true;
+  return askConfirm({
+    title: "Le document ne compile pas",
+    message: what === "save"
+      ? t("Le document contient {n} erreur(s) : le PDF ne peut pas être produit. Êtes-vous sûr de vouloir enregistrer cette version quand même ?", { n })
+      : t("Le document contient {n} erreur(s) : le PDF ne peut pas être produit, et vos collègues récupéreront un document qui ne compile pas. Êtes-vous sûr de vouloir l'envoyer quand même ?", { n }),
+    confirm: what === "save" ? "Enregistrer quand même" : "Envoyer quand même",
+  });
+}
+
+export async function gitCommit(root: string, subject: string, body = "", exclude: string[] = [], confirmErrors = true): Promise<boolean> {
+  if (confirmErrors && !(await okDespiteErrors(root, "save"))) return false;
   if (!(await saveAll(root))) {
     toast("error", "Certains fichiers n'ont pas pu être enregistrés : la version n'a pas été créée.");
     return false;
   }
   const g = getProject(root)?.git;
   if (g?.identity_missing) {
-    useStore.setState({ modal: { type: "identity", then: () => void gitCommit(root, subject, body, exclude) } });
+    useStore.setState({ modal: { type: "identity", then: () => void gitCommit(root, subject, body, exclude, false) } });
     return false;
   }
   const sha = await guard(async () => {
@@ -1133,12 +1159,15 @@ export async function gitPull(root: string, silent = false) {
     return;
   }
   if (!silent || !out.up_to_date) toast("success", out.message);
+  // Récupéré : les annonces « nouvelle version » et « nouvelle réservation » de ce projet ne servent plus.
+  useStore.setState((s) => ({ notices: withoutTeamNotices(s.notices, root) }));
   if (!out.up_to_date) await reloadAll(root);
   else await refreshGit(root);
 }
 
 export async function gitPush(root: string) {
   if (!requireOnline()) return;
+  if (!(await okDespiteErrors(root, "send"))) return;
   await saveAll(root);
   const g = getProject(root)?.git;
   if (g && !g.has_remote) {
@@ -1244,16 +1273,40 @@ export async function gitRestoreVersion(root: string, hash: string, short: strin
   }
 }
 
+/** Le projet est relié à GitHub et on est en ligne : les étiquettes y sont envoyées (ou retirées) tout de suite. */
+const tagsOnline = (root: string) => !!getProject(root)?.git?.has_remote && useStore.getState().online;
+
 export async function gitCreateTag(root: string, commit: string, name: string, message: string) {
-  if (await guard(async () => { await api.gitCreateTag(root, name, commit, message || null); return true; })) {
-    toast("success", `Étiquette « ${name} » créée`);
-    await refreshGit(root);
+  if (!(await guard(async () => { await api.gitCreateTag(root, name, commit, message || null); return true; }))) return;
+  await refreshGit(root);
+  if (!tagsOnline(root)) {
+    toast("success", getProject(root)?.git?.has_remote
+      ? t("Étiquette « {name} » créée sur l'ordinateur (hors ligne) : elle partira sur GitHub avec votre prochain envoi.", { name })
+      : t("Étiquette « {name} » créée", { name }));
+    return;
+  }
+  try {
+    await api.gitShareTag(root, name, false);
+    toast("success", t("Étiquette « {name} » créée et envoyée sur GitHub : vos collègues la verront à leur prochaine récupération.", { name }));
+  } catch (e) {
+    toast("error", t("Étiquette « {name} » créée sur l'ordinateur, mais pas envoyée sur GitHub : {err}", { name, err: errMsg(e) }));
   }
 }
 
 export async function gitDeleteTag(root: string, name: string) {
-  const ok = await askConfirm({ title: "Supprimer l'étiquette", message: `Supprimer l'étiquette « ${name} » ? (Les commits ne sont pas touchés.)`, confirm: "Supprimer", danger: true });
-  if (ok && (await guard(async () => { await api.gitDeleteTag(root, name); return true; }))) await refreshGit(root);
+  const online = tagsOnline(root);
+  const ok = await askConfirm({
+    title: "Supprimer l'étiquette",
+    message: online
+      ? t("Supprimer l'étiquette « {name} », ici et sur GitHub ? (Les versions ne sont pas touchées.)", { name })
+      : t("Supprimer l'étiquette « {name} » ? (Les versions ne sont pas touchées.)", { name }),
+    confirm: "Supprimer", danger: true,
+  });
+  if (!ok || !(await guard(async () => { await api.gitDeleteTag(root, name); return true; }))) return;
+  await refreshGit(root);
+  if (!online) return;
+  try { await api.gitShareTag(root, name, true); }
+  catch (e) { toast("error", t("Étiquette retirée de l'ordinateur, mais pas de GitHub : {err}", { err: errMsg(e) })); }
 }
 
 // ───────────────────────── conflits de fusion ─────────────────────────
