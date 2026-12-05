@@ -27,3 +27,34 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     );
   }
 }
+
+/**
+ * Filet local : si un panneau, un dossier ouvert ou une fenêtre plante à l'affichage, seul cet endroit affiche un message
+ * (avec « Réessayer ») ; le reste de Typhive continue de fonctionner. `resetKey` : un changement (autre panneau…) réessaie.
+ */
+export class LocalBoundary extends Component<{ children: ReactNode; label: string; resetKey?: string; onClose?: () => void }, { error: Error | null; key?: string }> {
+  state = { error: null as Error | null, key: this.props.resetKey };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  static getDerivedStateFromProps(p: { resetKey?: string }, s: { error: Error | null; key?: string }) {
+    return p.resetKey !== s.key ? { error: null, key: p.resetKey } : null;
+  }
+  componentDidCatch(error: Error, info: { componentStack?: string | null }) {
+    try { void import("../api").then(({ api }) => api.logEvent("ERROR", `Erreur d'affichage (${this.props.label}) : ${error.message}\n${(info.componentStack ?? "").slice(0, 1500)}`)); } catch { /* ignoré */ }
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    const { onClose } = this.props;
+    // Fenêtre (onClose) : message flottant au centre, avec « Fermer » ; sinon message à la place du panneau.
+    const box: React.CSSProperties = onClose
+      ? { position: "fixed", zIndex: 90, left: "50%", top: "30%", transform: "translateX(-50%)", maxWidth: 420, padding: 16, fontSize: 12, borderRadius: 8, background: "var(--pane, #181c25)", color: "var(--fg, #dde2ee)", border: "1px solid var(--line, #2b3140)", boxShadow: "0 10px 40px rgba(0,0,0,.4)" }
+      : { padding: 12, fontSize: 12 };
+    return (
+      <div role="alert" style={box}>
+        <p style={{ fontWeight: 600 }}>{translate("Cette partie de Typhive a rencontré un problème.")}</p>
+        <p style={{ opacity: 0.7, margin: "4px 0 8px" }}>{translate("Vos fichiers ne sont pas perdus. Le problème est noté dans le journal d'erreurs.")}</p>
+        <button onClick={() => this.setState({ error: null })} style={{ padding: "4px 10px", borderRadius: 4, border: "1px solid var(--line, #2b3140)", background: "var(--raise, #222733)", color: "var(--fg, #dde2ee)" }}>{translate("Réessayer")}</button>
+        {onClose && <button onClick={() => { this.setState({ error: null }); onClose(); }} style={{ marginLeft: 8, padding: "4px 10px", borderRadius: 4, border: "1px solid var(--line, #2b3140)", background: "transparent", color: "var(--fg, #dde2ee)" }}>{translate("Fermer")}</button>}
+      </div>
+    );
+  }
+}

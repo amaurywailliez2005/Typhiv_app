@@ -67,7 +67,12 @@ export async function loadProjectWords(root: string) {
   let words: Record<string, string[]> = {};
   try {
     const parsed = JSON.parse(await api.readText(root, DICT_FILE)) as unknown;
-    if (parsed && typeof parsed === "object") words = parsed as Record<string, string[]>;
+    // Fichier partagé par Git, parfois modifié à la main : on ne garde que des listes de mots.
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [lang, list] of Object.entries(parsed as Record<string, unknown>)) {
+        if (Array.isArray(list)) words[lang] = list.filter((w): w is string => typeof w === "string");
+      }
+    }
   } catch { /* pas encore de dictionnaire de projet */ }
   useStore.setState((s) => ({ projectWords: { ...s.projectWords, [root]: words }, spellRev: s.spellRev + 1 }));
 }

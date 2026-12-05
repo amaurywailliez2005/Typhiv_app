@@ -35,7 +35,7 @@ export function Toasts() {
   );
 }
 
-const PANELS: [Panel, string][] = [["files", "Fichiers"], ["search", "Recherche"], ["git", "Git"], ["snippets", "Snippets"], ["symbols", "Symboles"], ["refs", "Bibliographie"], ["comments", "Commentaires"], ["spell", "Orthographe"], ["outline", "Plan"], ["format", "Mise en forme"], ["share", "Partage"]];
+const PANELS: [Panel, string][] = [["files", "Fichiers"], ["search", "Recherche"], ["git", "Git"], ["snippets", "Snippets"], ["symbols", "Symboles"], ["refs", "Bibliographie"], ["comments", "Commentaires"], ["spell", "Orthographe"], ["outline", "Plan"], ["format", "Mise en forme"], ["share", "Partage"], ["ai", "Assistant IA"]];
 
 /** Ordre des panneaux choisi par l'utilisateur (préférence `panelOrder`), complété par les nouveaux panneaux. */
 export function orderedPanels(prefs: Record<string, unknown>): [Panel, string][] {
@@ -91,13 +91,14 @@ export function ActivityBar() {
   const git = useStore((s) => { const r = s.panes[s.focus]; return r ? s.projects[r]?.git : null; });
   const changes = git ? git.files.length : 0;
   const local = useStore((s) => s.settings.prefs["localMode"] === true);
+  const aiOn = useStore((s) => s.settings.prefs["aiEnabled"] === true);
   const hasProject = useStore((s) => s.panes.length > 0);
   const isHome = useStore((s) => s.home);
   return (
     <nav className="flex w-12 flex-col items-center gap-1 border-r border-line bg-pane py-2">
       <button data-tour="home" title="Fermer le projet et revenir à la page de démarrage" aria-label="Accueil" onClick={() => void goHome()}
         className={cx("grid h-10 w-10 place-items-center rounded", isHome && hasProject ? "bg-raise text-acc" : "text-dim hover:text-fg")}><Icon d={ICONS.home} /></button>
-      {order.filter(([k]) => hasProject ? !(local && (k === "git" || k === "share")) : k === "snippets").map(([k, label], i) => (
+      {order.filter(([k]) => (k !== "ai" || aiOn) && (hasProject ? !(local && (k === "git" || k === "share")) : k === "snippets")).map(([k, label], i) => (
         <button key={k} data-tour={k} data-panel-btn={k} title={t(label) + t(" (glisser pour changer l'ordre)")} aria-label={label} onMouseDown={(e) => startDrag(e, k)}
           onClick={() => { if (suppress.current) return; useStore.setState(open && panel === k && !isHome ? { sidebarOpen: false } : { panel: k, sidebarOpen: true, home: false }); }}
           className={cx("relative grid h-10 w-10 place-items-center rounded", open && panel === k ? "bg-raise text-acc" : "text-dim hover:text-fg", drag?.key === k && "opacity-40", drag && drag.to === i && drag.key !== k && "border-t-2 border-acc", drag && drag.to === order.length && i === order.length - 1 && "border-b-2 border-acc")}>
@@ -368,7 +369,7 @@ export function CommandPalette() {
       { label: "Se connecter à GitHub", run: () => useStore.setState({ modal: { type: "login" } }) },
       { label: "Réglages", run: () => useStore.setState({ modal: { type: "settings" } }) },
     ];
-    for (const [k, l] of PANELS) list.push({ label: `Afficher : ${l}`, run: () => useStore.setState({ panel: k, sidebarOpen: true }) });
+    for (const [k, l] of PANELS) if (k !== "ai" || useStore.getState().settings.prefs["aiEnabled"] === true) list.push({ label: `Afficher : ${l}`, run: () => useStore.setState({ panel: k, sidebarOpen: true }) });
     if (root && p) {
       list.push(
         { label: "Mode présentation (plein écran)", hint: "F5", run: () => useStore.setState({ presenting: true }) },
@@ -376,6 +377,8 @@ export function CommandPalette() {
         { label: "Ouverture rapide : fichier, titre, étiquette", hint: "Ctrl+P", run: () => useStore.setState({ quickOpen: true }) },
         { label: "Réinitialiser l'ordre des panneaux", run: () => void setPref("panelOrder", null) },
         { label: "Exporter en PDF…", run: () => void exportPdf(root, "ask") },
+        { label: "Exporter en PDF/A (archivage)…", run: () => void exportDoc(root, "pdfa", "ask") },
+        { label: "Prêt à rendre ? (vérifier avant d'envoyer)", run: () => useStore.setState({ modal: { type: "ready", root } }) },
         { label: "Enregistrer le projet comme modèle…", run: () => useStore.setState({ modal: { type: "save-template", root } }) },
         { label: "Outils du projet (zip, polices, vérifier les fichiers…)", run: () => useStore.setState({ modal: { type: "tools", root } }) },
         { label: "Exporter en images PNG…", run: () => void exportDoc(root, "png", "ask") },

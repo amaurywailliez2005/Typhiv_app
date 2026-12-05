@@ -25,3 +25,42 @@ describe("zoom de la présentation", () => {
     expect(z.pan).toEqual({ x: 0, y: 0 });
   });
 });
+
+import { codeSizeOf, keepUnder, nextCodeSize, nextPreviewZoom, pinchFactor } from "./zoom";
+
+describe("zoom à deux doigts et Ctrl + molette", () => {
+  it("écarter les doigts agrandit, les rapprocher réduit ; un cran de molette ne saute pas trop", () => {
+    expect(pinchFactor(-10)).toBeGreaterThan(1);
+    expect(pinchFactor(10)).toBeLessThan(1);
+    expect(pinchFactor(0)).toBe(1);
+    expect(pinchFactor(NaN)).toBe(1);
+    // Un cran de molette (deltaY ±100) est borné : au plus ~22 % par cran.
+    expect(pinchFactor(-100)).toBeCloseTo(pinchFactor(-40));
+    expect(pinchFactor(-100)).toBeLessThan(1.25);
+    // Aller-retour : on revient à la même taille.
+    expect(pinchFactor(-7) * pinchFactor(7)).toBeCloseTo(1);
+  });
+  it("le zoom de l'aperçu reste entre 40 et 250 %", () => {
+    expect(nextPreviewZoom(100, -10)).toBeGreaterThan(100);
+    let z = 100;
+    for (let i = 0; i < 200; i++) z = nextPreviewZoom(z, -40);
+    expect(z).toBe(250);
+    for (let i = 0; i < 400; i++) z = nextPreviewZoom(z, 40);
+    expect(z).toBe(40);
+  });
+  it("garde sous les doigts le même point de la page", () => {
+    // Point à 100 px dans la fenêtre, défilement 300 : point du document à 400. Zoom ×2 → 800, toujours à 100 px.
+    expect(keepUnder(300, 100, 2)).toBe(700);
+    expect(keepUnder(0, 50, 0.5)).toBe(0); // jamais de défilement négatif
+  });
+  it("taille du code entre 9 et 32 px ; une valeur enregistrée invalide redonne la taille normale", () => {
+    let s = 13;
+    for (let i = 0; i < 200; i++) s = nextCodeSize(s, -40);
+    expect(s).toBe(32);
+    for (let i = 0; i < 400; i++) s = nextCodeSize(s, 40);
+    expect(s).toBe(9);
+    expect(codeSizeOf("grand")).toBe(13);
+    expect(codeSizeOf(100)).toBe(32);
+    expect(codeSizeOf(15)).toBe(15);
+  });
+});

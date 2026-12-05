@@ -60,7 +60,8 @@ async fn refresh_then_search_cache_then_create_project() {
     let pkg = tar_gz(&[("typst.toml", b"[package]"), ("template/letter.typ", "#import \"@preview/lettre:1.2.0\": *\n= Café".as_bytes()), ("template/refs.bib", b"@book{a}")]);
     let mut routes: HashMap<&'static str, (u16, Vec<u8>)> = HashMap::new();
     routes.insert("/preview/index.json", (200, INDEX.as_bytes().to_vec()));
-    routes.insert("/preview/lettre-1.2.0-thumb.webp", (200, webp()));
+    routes.insert("/preview/thumbnails/lettre-1.2.0-small.webp", (200, webp()));
+    routes.insert("/preview/thumbnails/lettre-1.2.0.webp", (200, webp()));
     routes.insert("/preview/lettre-1.2.0.tar.gz", (200, pkg));
     let (base, log) = serve(routes);
 
@@ -71,13 +72,23 @@ async fn refresh_then_search_cache_then_create_project() {
     assert_eq!(c.items[0].version, "1.2.0");
     assert!(!c.stale && c.fetched.is_some());
 
-    // vignette : téléchargée une fois, puis lue sur le disque
-    let t1 = thumb(data.path(), &base, "lettre", "1.2.0").await.unwrap();
-    assert!(t1.starts_with("data:image/webp;base64,"));
-    let t2 = thumb(data.path(), &base, "lettre", "1.2.0").await.unwrap();
-    assert_eq!(t1, t2);
-    assert_eq!(log.lock().unwrap().iter().filter(|p| p.ends_with("thumb.webp")).count(), 1);
-    assert!(thumb(data.path(), &base, "../x", "1.2.0").await.is_err());
+    // aperçus : petite image pour la liste, grande sur demande ; rien n'est rangé sur le disque (ancien dossier nettoyé)
+    let old = data.path().join("templates").join("universe").join("thumbs");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("vieux.img"), b"x").unwrap();
+    let small = thumb(data.path(), &base, "lettre", "1.2.0", false).await.unwrap();
+    assert!(small.starts_with("data:image/webp;base64,"));
+    let large = thumb(data.path(), &base, "lettre", "1.2.0", true).await.unwrap();
+    assert!(large.starts_with("data:image/webp;base64,"));
+    assert!(!old.exists(), "les anciennes vignettes sur le disque sont supprimées");
+    {
+        let log = log.lock().unwrap();
+        assert!(log.iter().any(|p| p == "/preview/thumbnails/lettre-1.2.0-small.webp"), "{log:?}");
+        assert!(log.iter().any(|p| p == "/preview/thumbnails/lettre-1.2.0.webp"), "{log:?}");
+    }
+    assert!(thumb(data.path(), &base, "../x", "1.2.0", false).await.is_err());
+    assert!(thumb(data.path(), &base, "absent", "1.0.0", false).await.is_err(), "aperçu manquant : erreur, pas de plantage");
+    assert_eq!(thumb_url("https://packages.typst.org/preview/", "aatts", "0.2.0", false), "https://packages.typst.org/preview/thumbnails/aatts-0.2.0-small.webp");
 
     // création : seul le dossier du modèle, fichier principal différent de main.typ → config
     let parent = tempfile::tempdir().unwrap();

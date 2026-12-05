@@ -7,6 +7,28 @@ import { friendlySubject } from "./lib/commit-subject";
 export type EntryKind = "dir" | "typst" | "image" | "pdf" | "bib" | "text" | "other";
 export interface Entry { path: string; is_dir: boolean; kind: EntryKind; size: number }
 
+/** Question à l'assistant IA (les champs restent en camelCase : Rust les lit tels quels). */
+/** Fonction définie dans le projet (`#let nom(…)`). */
+export interface FnDef { name: string; params: string; file: string; line: number; doc: string }
+
+export interface AiRequest {
+  provider: string;
+  kind: "ollama" | "gemini" | "claude" | "openai";
+  base: string | null;
+  model: string;
+  lang: string;
+  scope: "none" | "file" | "project";
+  rootPath: string | null;
+  main: string | null;
+  active: string | null;
+  /** Ligne du curseur dans le fichier ouvert (à partir de 1). */
+  line: number | null;
+  /** Erreurs de compilation actuelles, en texte (null : aucune). */
+  problems: string | null;
+  unsaved: Record<string, string>;
+  messages: { role: string; content: string }[];
+}
+
 export interface PageOut { index: number; width: number; height: number; hash: string }
 export interface Diag {
   severity: "error" | "warning";
@@ -114,7 +136,7 @@ export const api = {
 
   compile: (request: CompileRequest) => c<CompileOutput>("compile", { request }),
   renderPage: (rootPath: string, index: number, hash: string, widthPx: number) => c<RenderedPage | null>("render_page", { rootPath, index, hash, widthPx }),
-  exportPages: (request: CompileRequest, dest: string, format: "pdf" | "png" | "svg", ppi: number) => c<string[]>("export_pages", { request, dest, format, ppi }),
+  exportPages: (request: CompileRequest, dest: string, format: "pdf" | "pdfa" | "png" | "svg", ppi: number) => c<string[]>("export_pages", { request, dest, format, ppi }),
   savePastedImage: (rootPath: string, rel: string, base64: string) => c<string>("save_pasted_image", { rootPath, rel, base64 }),
   scanComments: (rootPath: string, overrides?: Record<string, string>) => c<CommentItem[]>("scan_comments", { rootPath, overrides: overrides ?? null }),
   hoverInfo: (rootPath: string, file: string, line: number, column: number) => c<[string, string] | null>("hover_info", { rootPath, file, line, column }),
@@ -139,7 +161,7 @@ export const api = {
   templateRefresh: () => c<string[]>("template_refresh"),
   universeList: () => c<UniCatalog>("universe_list"),
   universeRefresh: () => c<number>("universe_refresh"),
-  universeThumb: (name: string, version: string) => c<string>("universe_thumb", { name, version }),
+  universeThumb: (name: string, version: string, large = false) => c<string>("universe_thumb", { name, version, large }),
   templateCreate: (id: string, parent: string, name: string) => c<string>("template_create", { id, parent, name }),
   templateSave: (rootPath: string, name: string, description: string) => c<string>("template_save", { rootPath, name, description }),
   templateDelete: (id: string) => c<void>("template_delete", { id }),
@@ -198,6 +220,12 @@ export const api = {
 
   githubLoginStart: (deleteAccess = false) => c<DeviceCode>("github_login_start", { deleteAccess }),
   githubCanDelete: () => c<boolean>("github_can_delete"),
+  aiKeySet: (provider: string, key: string) => c<void>("ai_key_set", { provider, key }),
+  aiKeyStatus: (provider: string) => c<boolean>("ai_key_status", { provider }),
+  aiChat: (req: AiRequest) => c<string>("ai_chat", { req }),
+  aiModels: (provider: string, kind: AiRequest["kind"], base: string | null) => c<string[]>("ai_models", { provider, kind, base }),
+  aiPrompt: (req: AiRequest) => c<string>("ai_prompt", { req }),
+  projectFunctions: (rootPath: string, unsaved: Record<string, string>) => c<FnDef[]>("project_functions", { rootPath, unsaved }),
   githubDeleteRepo: (fullName: string) => c<void>("github_delete_repo", { fullName }),
   gitMaintenance: (rootPath: string) => c<[number, number]>("git_maintenance", { rootPath }),
   gitRepoSize: (rootPath: string) => c<number>("git_repo_size", { rootPath }),

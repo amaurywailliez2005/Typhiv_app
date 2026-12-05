@@ -39,24 +39,41 @@ export async function guard<T>(fn: () => Promise<T>): Promise<T | undefined> {
 
 // ───────────────────────── fermeture, journal, hors ligne ─────────────────────────
 
+/** La fenêtre se ferme pour de bon (après les questions). */
 let closing = false;
+/** Les questions de fermeture sont affichées : un 2e clic sur ✕ ne ferme pas sans réponse. */
+let asking = false;
 
+/**
+ * Fermeture de l'application : tout est enregistré sur le disque, puis on dit où en est le travail. Si des modifications
+ * ne sont pas encore sur GitHub (ou dans aucune version), on propose de les envoyer ; sinon on confirme simplement
+ * « Vos fichiers sont enregistrés ». Rien ne se ferme sans réponse.
+ */
 async function quitSafely() {
-  if (closing) return;
-  closing = true;
-  const { panes } = useStore.getState();
-  const results = await Promise.all(panes.map((r) => saveAll(r)));
-  if (results.some((ok) => !ok)) {
-    const stay = !(await askConfirm({
-      title: "Fichiers non enregistrés",
-      message: "Certaines modifications n'ont pas pu être enregistrées sur le disque. Quitter quand même ?",
-      confirm: "Quitter quand même",
-      danger: true,
-    }));
-    if (stay) {
-      closing = false;
-      return;
+  if (closing || asking) return;
+  asking = true;
+  try {
+    const panes = [...new Set(useStore.getState().panes)];
+    let answered = false;
+    for (const root of panes) {
+      const r = await leaveProjectDetailed(root, false);
+      if (r === "stay") return;
+      if (r === "answered") answered = true;
     }
+    if (!answered) {
+      const go = await askChoice({
+        title: "Quitter Typhive",
+        message: panes.length ? "✓ Vos fichiers sont enregistrés sur l'ordinateur. Voulez-vous quitter Typhive ?" : "Voulez-vous quitter Typhive ?",
+        options: [
+          { id: "stay", label: "Rester" },
+          { id: "quit", label: "Quitter", kind: "primary" },
+        ],
+      });
+      if (go !== "quit") return;
+    }
+    closing = true;
+  } finally {
+    asking = false;
   }
   const win = getCurrentWindow();
   try {
@@ -106,6 +123,21 @@ export async function verifyGithub(hadAccount: boolean) {
     useStore.setState({ user: u.x });
     void loadAccounts();
   } else if (hadAccount) {
+    // Le compte actif est refusé : si un autre compte enregistré marche encore, on passe dessus au lieu de tout couper.
+    const book = await api.githubAccounts().catch(() => null);
+    const dead = book?.active ?? null;
+    for (const a of book?.accounts ?? []) {
+      if (dead && a.login.toLowerCase() === dead.toLowerCase()) continue;
+      const ok = await api.githubSwitch(a.login).catch(() => null);
+      if (ok) {
+        useStore.setState({ user: ok });
+        void loadAccounts();
+        toast("info", t("La connexion du compte GitHub « {dead} » a expiré : Typhive utilise maintenant « {ok} ».", { dead: dead ?? "?", ok: ok.login }),
+          { label: "Se reconnecter", run: () => useStore.setState({ modal: { type: "login" } }) });
+        return;
+      }
+    }
+    if (dead) await api.githubSwitch(dead).catch(() => null); // aucun autre ne marche : on garde le compte d'origine
     useStore.setState({ user: null });
     toast("error", "GitHub ne reconnaît plus cette connexion (jeton révoqué ou expiré) : reconnectez-vous une fois, elle sera ensuite conservée.");
   }
@@ -336,16 +368,44 @@ const versionDate = () => new Date().toLocaleString(currentLang(), { day: "numer
  * l'envoyer sur GitHub (ou de la garder pour plus tard hors ligne). Renvoie `false` si l'utilisateur veut rester.
  */
 export async function leaveProject(root: string): Promise<boolean> {
+  return (await leaveProjectDetailed(root, true)) !== "stay";
+}
+
+/**
+ * stay : l'utilisateur reste ; answered : il a répondu à une question (envoi, version, fichiers non enregistrés) ;
+ * clean : rien en attente (et `askWhenClean` faux : aucune question posée).
+ */
+async function leaveProjectDetailed(root: string, askWhenClean: boolean): Promise<"stay" | "answered" | "clean"> {
+  const r = await leaveSteps(root, askWhenClean);
+  return r === false ? "stay" : r;
+}
+
+async function leaveSteps(root: string, askWhenClean: boolean): Promise<false | "answered" | "clean"> {
   const name = getProject(root)?.name ?? root;
+  let forced = false;
   if (!(await saveAll(root))) {
     const go = await askConfirm({ title: "Fichiers non enregistrés", message: "Certaines modifications n'ont pas pu être enregistrées sur le disque. Fermer quand même ?", confirm: "Fermer quand même", danger: true });
     if (!go) return false;
+    forced = true;
   }
+  // Rien à envoyer : on demande quand même (bouton Accueil), pour qu'un clic par erreur ne ferme pas le dossier.
+  const justAsk = async (): Promise<false | "answered" | "clean"> => {
+    if (forced) return "answered";
+    if (!askWhenClean) return "clean";
+    return (await askChoice({
+    title: "Fermer le projet",
+    message: t("Voulez-vous vraiment quitter le dossier « {name} » ?", { name }),
+    options: [
+      { id: "stay", label: "Rester" },
+      { id: "close", label: "Quitter", kind: "primary" },
+    ],
+  })) === "close" ? "answered" : false;
+  };
   const g = await api.gitStatus(root).catch(() => null);
-  if (!g || isLocalMode()) return true;
+  if (!g || isLocalMode()) return justAsk();
   const changed = g.files.filter((f) => !f.conflicted).length;
   const q = leaveQuestion({ isRepo: g.is_repo, hasRemote: g.has_remote, inMerge: g.in_merge, changed, ahead: g.ahead, online: useStore.getState().online });
-  if (q === "none") return true;
+  if (q === "none") return justAsk();
   const message =
     q === "send" ? t("Les dernières modifications de « {name} » ne sont pas encore sur GitHub. Voulez-vous les envoyer avant de fermer ?", { name })
     : q === "send-later" ? t("Vous êtes hors ligne. Voulez-vous enregistrer une version de « {name} » ? Elle sera envoyée sur GitHub au retour d'internet.", { name })
@@ -360,10 +420,10 @@ export async function leaveProject(root: string): Promise<boolean> {
     ],
   });
   if (answer === null || answer === "stay") return false;
-  if (answer === "close") return true;
+  if (answer === "close") return "answered";
   const ok = await syncNow(root, { push: q === "send", subject: changed ? `${t("Modifications du")} ${versionDate()}` : undefined });
-  if (ok) return true;
-  return askConfirm({ title: "Fermer le projet", message: "L'envoi n'a pas abouti (voir le message). Votre travail reste enregistré sur l'ordinateur. Fermer quand même ?", confirm: "Fermer quand même" });
+  if (ok) return "answered";
+  return (await askConfirm({ title: "Fermer le projet", message: "L'envoi n'a pas abouti (voir le message). Votre travail reste enregistré sur l'ordinateur. Fermer quand même ?", confirm: "Fermer quand même" })) ? "answered" : false;
 }
 
 /** Bouton « Accueil » : ferme les projets ouverts (après les questions de `leaveProject`) et revient à la page de démarrage. */
@@ -897,7 +957,8 @@ export function setView(root: string, view: View) {
   updateProject(root, { view });
 }
 
-export type ExportFormat = "pdf" | "png" | "svg";
+/** pdfa : PDF/A-2b, la norme d'archivage (même rendu, métadonnées et polices vérifiées). */
+export type ExportFormat = "pdf" | "pdfa" | "png" | "svg";
 
 export async function exportDoc(root: string, format: ExportFormat, where: "ask" | "build", ppi = 150) {
   const p = getProject(root);
@@ -905,10 +966,12 @@ export async function exportDoc(root: string, format: ExportFormat, where: "ask"
   const main = compileTarget(p);
   if (!main) return toast("error", "Aucun fichier .typ à compiler.");
   await saveAll(root);
-  const name = basename(main).replace(/\.typ$/i, "") + "." + format;
+  const ext = format === "pdfa" ? "pdf" : format;
+  const label = format === "pdfa" ? "PDF/A" : format.toUpperCase();
+  const name = basename(main).replace(/\.typ$/i, "") + "." + ext;
   let dest: string | null;
   if (where === "ask") {
-    dest = await saveDialog({ title: t("Enregistrer en {0}").replace("{0}", format.toUpperCase()), defaultPath: `${root}/${name}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+    dest = await saveDialog({ title: t("Enregistrer en {0}").replace("{0}", label), defaultPath: `${root}/${name}`, filters: [{ name: label, extensions: [ext] }] });
   } else {
     dest = `${root}/build/${name}`;
   }
@@ -919,7 +982,7 @@ export async function exportDoc(root: string, format: ExportFormat, where: "ask"
     useStore.setState({ problemsOpen: true });
     return;
   }
-  const what = format === "pdf" ? "PDF enregistré" : files.length > 1 ? `${files.length} images ${format.toUpperCase()} enregistrées` : `Image ${format.toUpperCase()} enregistrée`;
+  const what = format === "pdf" ? "PDF enregistré" : format === "pdfa" ? "PDF/A enregistré" : files.length > 1 ? `${files.length} images ${format.toUpperCase()} enregistrées` : `Image ${format.toUpperCase()} enregistrée`;
   toast("success", what, { label: "Afficher", run: () => void revealItemInDir(files[0] ?? target) });
 }
 
@@ -939,6 +1002,23 @@ export async function followJump(root: string, t: JumpTarget) {
   }
 }
 
+/** Bouton « Aperçu » (interrupteur) : l'activer va tout de suite à l'endroit du curseur (ou au début de la sélection),
+ *  puis l'aperçu suit ce qu'on écrit ; le désactiver laisse l'aperçu fixe (on le fait défiler à la souris). */
+export async function toggleFollow(root: string) {
+  const on = !previewFollows();
+  await setPref("previewFollow", on);
+  if (!on) return;
+  const p = getProject(root);
+  const cur = editors[root]?.cursor();
+  if (!p?.active || !cur || !isTypst(p.active)) return;
+  const t = await api.previewLocate(root, p.active, cur.line, cur.column).catch(() => null);
+  if (t && t.kind === "page") {
+    previews[root]?.scrollTo(t.page, t.x, t.y);
+    previews[root]?.flash(t.page, t.x, t.y);
+  }
+  editors[root]?.focus(); // on peut continuer à écrire tout de suite
+}
+
 export async function locateInPreview(root: string) {
   const p = getProject(root);
   const cur = editors[root]?.cursor();
@@ -951,6 +1031,27 @@ export async function locateInPreview(root: string) {
   } else {
     toast("info", "Cet endroit du code n'apparaît pas dans l'aperçu.");
   }
+}
+
+/** L'aperçu suit ce qu'on écrit (réglage « previewFollow ») : seulement après un clic sur « Aperçu ». Sinon il reste fixe. */
+export const previewFollows = () => useStore.getState().settings.prefs["previewFollow"] === true;
+
+const followTimers: Record<string, ReturnType<typeof setTimeout> | undefined> = {};
+/**
+ * Quand on écrit ou qu'on déplace le curseur, l'aperçu va à l'endroit correspondant, sans clignotement et
+ * seulement s'il n'est pas déjà visible. Après une frappe, on attend la compilation (positions à jour).
+ */
+export function followCursor(root: string, file: string, typed: boolean) {
+  clearTimeout(followTimers[root]);
+  if (!previewFollows() || !isTypst(file)) return;
+  followTimers[root] = setTimeout(async () => {
+    const p = getProject(root);
+    if (!p || p.view === "code" || p.active !== file || p.compile.busy || !previews[root]) return;
+    const cur = editors[root]?.cursor();
+    if (!cur) return;
+    const t = await api.previewLocate(root, file, cur.line, cur.column).catch(() => null);
+    if (t && t.kind === "page") previews[root]?.reveal(t.page, t.x, t.y);
+  }, typed ? 1200 : 350);
 }
 
 // ───────────────────────── Git ─────────────────────────
@@ -1353,11 +1454,24 @@ export async function rememberAccount(root: string, login: string | null) {
 }
 
 export async function switchAccount(login: string, silent = false) {
+  const before = useStore.getState().user?.login ?? null;
   const u = await guard(() => api.githubSwitch(login));
   if (u === undefined) return;
+  // GitHub refuse la connexion de ce compte (expirée ou annulée) : on revient au compte qui marchait, et on le dit.
+  if (u === null && before && before.toLowerCase() !== login.toLowerCase()) {
+    const back = await api.githubSwitch(before).catch(() => null);
+    if (back) {
+      useStore.setState({ user: back });
+      await loadAccounts();
+      toast("error", t("La connexion du compte GitHub « {dead} » a expiré : Typhive reste sur « {ok} ». Pour utiliser « {dead} », reconnectez-le.", { dead: login, ok: back.login }),
+        { label: "Se reconnecter", run: () => useStore.setState({ modal: { type: "login" } }) });
+      return;
+    }
+  }
   useStore.setState({ user: u });
   await loadAccounts();
-  if (!silent && u) toast("success", `Compte GitHub : ${u.login}`);
+  if (u === null) toast("error", t("La connexion du compte GitHub « {dead} » a expiré : reconnectez-le.", { dead: login }), { label: "Se reconnecter", run: () => useStore.setState({ modal: { type: "login" } }) });
+  else if (!silent) toast("success", `Compte GitHub : ${u.login}`);
 }
 
 /** Déconnecte un compte (le compte actif par défaut) ; s'il en reste un autre, on passe dessus. */

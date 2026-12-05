@@ -135,17 +135,21 @@ impl Engine {
     pub fn compile(&self, req: &CompileRequest) -> CompileOutput {
         let t0 = Instant::now();
         let generation = {
-            let mut l = self.latest.lock().unwrap();
+            let mut l = self.latest.lock().unwrap_or_else(|e| e.into_inner());
             let g = l.entry(req.root.clone()).or_insert(0);
             *g += 1;
             *g
         };
-        let lock = self.locks.lock().unwrap().entry(req.root.clone()).or_default().clone();
+        let lock = self.locks.lock().unwrap_or_else(|e| e.into_inner()).entry(req.root.clone()).or_default().clone();
         let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.latest.lock().unwrap().get(&req.root).copied() != Some(generation) {
+        if self.latest.lock().unwrap_or_else(|e| e.into_inner()).get(&req.root).copied() != Some(generation) {
             return CompileOutput { ok: true, superseded: true, pages: vec![], diagnostics: vec![], ms: 0, words: 0 };
         }
-        let out = self.compile_now(req);
+        // Un plantage interne de Typst (rare) devient une erreur affichée, au lieu d'arrêter la compilation pour de bon.
+        let out = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.compile_now(req))) {
+            Ok(out) => out,
+            Err(p) => internal_failure(&p, t0),
+        };
         // Sans cela, le cache de calculs de Typst grossit à chaque compilation et ne se vide jamais.
         comemo::evict(3);
         if out.ms > 2000 || out.pages.len() > 150 {
@@ -188,7 +192,7 @@ impl Engine {
                 let words = count_words(&doc);
                 self.sessions
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .insert(req.root.clone(), Arc::new(Session { world, doc }));
                 CompileOutput { ok: true, superseded: false, pages, diagnostics, ms: t0.elapsed().as_millis() as u64, words }
             }
@@ -203,25 +207,33 @@ impl Engine {
 
     /// Compile et écrit le PDF. Échoue s'il reste des erreurs.
     pub fn export_pdf(&self, req: &CompileRequest, dest: &Path) -> Result<u64> {
-        let _turn = self.locks.lock().unwrap().entry(req.root.clone()).or_default().clone();
+        self.export_pdf_as(req, dest, false)
+    }
+
+    /// Comme `export_pdf` ; `archival` : PDF/A-2b (norme d'archivage demandée par certaines écoles et administrations).
+    pub fn export_pdf_as(&self, req: &CompileRequest, dest: &Path, archival: bool) -> Result<u64> {
+        let _turn = self.locks.lock().unwrap_or_else(|e| e.into_inner()).entry(req.root.clone()).or_default().clone();
         let _turn = _turn.lock().unwrap_or_else(|e| e.into_inner());
-        let r = self.export_pdf_now(req, dest);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.export_pdf_now(req, dest, archival)))
+            .unwrap_or_else(|p| Err(Error::msg(format!("Typst a rencontré une erreur interne : {}", panic_text(&p)))));
         comemo::evict(3);
         r
     }
 
-    fn export_pdf_now(&self, req: &CompileRequest, dest: &Path) -> Result<u64> {
+    fn export_pdf_now(&self, req: &CompileRequest, dest: &Path, archival: bool) -> Result<u64> {
         let world = ProjectWorld::new(Path::new(&req.root), &req.main, req.overlay.clone())?;
         let Warned { output, .. } = typst::compile::<PagedDocument>(&world);
         let doc = output.map_err(|errs| {
             let first = errs.first().map(|d| d.message.to_string()).unwrap_or_default();
             Error::msg(format!("Export impossible : {} erreur(s), par exemple « {first} »", errs.len()))
         })?;
-        let bytes = typst_pdf::pdf(&doc, &PdfOptions::default()).map_err(|errs| {
-            Error::msg(format!(
-                "Export PDF impossible : {}",
-                errs.first().map(|d| d.message.to_string()).unwrap_or_default()
-            ))
+        let bytes = typst_pdf::pdf(&doc, &pdf_options(archival)?).map_err(|errs| {
+            let first = errs.first().map(|d| d.message.to_string()).unwrap_or_default();
+            if archival {
+                Error::msg(format!("Ce document ne peut pas être exporté en PDF/A : {first}. Le PDF normal, lui, fonctionne."))
+            } else {
+                Error::msg(format!("Export PDF impossible : {first}"))
+            }
         })?;
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
@@ -234,13 +246,14 @@ impl Engine {
     /// `nom.png` si une seule page, sinon `nom-1.png`, `nom-2.png`… `ppi` : résolution du PNG.
     /// Renvoie les fichiers écrits.
     pub fn export(&self, req: &CompileRequest, dest: &Path, format: &str, ppi: u32) -> Result<Vec<String>> {
-        if format == "pdf" {
-            self.export_pdf(req, dest)?;
+        if format == "pdf" || format == "pdfa" {
+            self.export_pdf_as(req, dest, format == "pdfa")?;
             return Ok(vec![dest.to_string_lossy().into_owned()]);
         }
-        let _turn = self.locks.lock().unwrap().entry(req.root.clone()).or_default().clone();
+        let _turn = self.locks.lock().unwrap_or_else(|e| e.into_inner()).entry(req.root.clone()).or_default().clone();
         let _turn = _turn.lock().unwrap_or_else(|e| e.into_inner());
-        let r = self.export_pages_now(req, dest, format, ppi);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.export_pages_now(req, dest, format, ppi)))
+            .unwrap_or_else(|p| Err(Error::msg(format!("Typst a rencontré une erreur interne : {}", panic_text(&p)))));
         comemo::evict(3);
         r
     }
@@ -277,7 +290,7 @@ impl Engine {
     }
 
     fn session(&self, root: &str) -> Option<Arc<Session>> {
-        self.sessions.lock().unwrap().get(root).cloned()
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(root).cloned()
     }
 
     /// Dessine une page de l'aperçu. `hash` est l'empreinte vue par l'interface : si le document a changé
@@ -394,6 +407,50 @@ impl Engine {
         }
         hits
     }
+}
+
+/// Texte d'un plantage (pour le journal et le message).
+fn panic_text(p: &Box<dyn std::any::Any + Send>) -> String {
+    p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "inconnue".into())
+}
+
+/// Résultat d'une compilation qui a planté à l'intérieur de Typst : une erreur lisible, rien d'autre ne change.
+fn internal_failure(p: &Box<dyn std::any::Any + Send>, t0: Instant) -> CompileOutput {
+    let msg = panic_text(p);
+    crate::journal::log("ERROR", &format!("plantage interne de Typst pendant la compilation : {msg}"));
+    CompileOutput {
+        ok: false,
+        superseded: false,
+        pages: vec![],
+        diagnostics: vec![Diag {
+            severity: "error",
+            file: None,
+            line: 1,
+            column: 1,
+            end_line: 1,
+            end_column: 1,
+            message: format!("Typst a rencontré une erreur interne : {msg}. Modifiez le passage que vous venez d'écrire, puis recompilez."),
+            hints: vec![],
+        }],
+        ms: t0.elapsed().as_millis() as u64,
+        words: 0,
+    }
+}
+
+/// Réglages du PDF : date de création (sinon le PDF n'en a pas), PDF balisé (accessible, par défaut dans Typst),
+/// et PDF/A-2b sur demande. Le texte reste du texte (net à tout zoom), les polices sont intégrées, les images gardent
+/// leur résolution d'origine.
+pub fn pdf_options(archival: bool) -> Result<PdfOptions> {
+    let now = chrono::Utc::now();
+    use chrono::{Datelike, Timelike};
+    let ts = typst::foundations::Datetime::from_ymd_hms(now.year(), now.month() as u8, now.day() as u8, now.hour() as u8, now.minute() as u8, now.second() as u8)
+        .map(typst_pdf::Timestamp::new_utc);
+    let mut o = PdfOptions { timestamp: ts, ..PdfOptions::default() };
+    if archival {
+        o.standards = typst_pdf::PdfStandards::new(&[typst_pdf::PdfStandard::A_2b])
+            .map_err(|e| Error::msg(format!("PDF/A indisponible : {}", e.message())))?;
+    }
+    Ok(o)
 }
 
 /// Dimensions et empreinte de chaque page. Le dessin (SVG) n'est fait qu'à la demande, pour les pages

@@ -8,8 +8,9 @@ import { combo } from "../lib/shortcuts";
 import { allSnippetsFlat } from "../lib/snippets-flat";
 import { askConfirm, toast, useStore } from "../store";
 import { Btn, Field, cx } from "./ui";
+import { AiSettings } from "./AiSettings";
 
-type Tab = "general" | "language" | "shortcuts";
+type Tab = "general" | "language" | "shortcuts" | "ai";
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("general");
@@ -18,7 +19,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
-  const tabs: [Tab, string][] = [["general", "Général"], ["language", "Langue et orthographe"], ["shortcuts", "Raccourcis"]];
+  const tabs: [Tab, string][] = [["general", "Général"], ["language", "Langue et orthographe"], ["shortcuts", "Raccourcis"], ["ai", "Assistant IA"]];
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="flex h-[min(620px,88vh)] w-[720px] max-w-[96vw] flex-col rounded-lg border border-line bg-pane shadow-2xl" role="dialog" aria-label="Réglages">
@@ -33,6 +34,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           {tab === "general" && <General />}
           {tab === "language" && <Language />}
           {tab === "shortcuts" && <Shortcuts />}
+          {tab === "ai" && <AiSettings />}
         </div>
       </div>
     </div>

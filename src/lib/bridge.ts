@@ -26,10 +26,16 @@ export interface EditorHandle {
   /** Texte entier et remplacement complet (mise en forme du code) en gardant la position du curseur. */
   getText(): string;
   replaceAll(text: string): void;
+  /** Modification de l'IA affichée dans ce fichier : l'accepter ou la refuser (false si elle n'y est pas). */
+  aiDecide(key: string, accepted: boolean): boolean;
+  /** Fait défiler jusqu'à une modification de l'IA affichée (false si elle n'y est pas). */
+  aiReveal(key: string): boolean;
 }
 export interface PreviewHandle {
   scrollTo(page: number, x: number, y: number): void;
   flash(page: number, x: number, y: number): void;
+  /** Défile jusqu'à ce point seulement s'il n'est pas déjà visible (l'aperçu suit le curseur). */
+  reveal(page: number, x: number, y: number): void;
 }
 
 export const editors: Record<string, EditorHandle | undefined> = {};

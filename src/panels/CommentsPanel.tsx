@@ -55,14 +55,14 @@ export function CommentsPanel({ project }: { project: Project }) {
         const task = isTask(c);
         const color = c.author ? colorOf(c.author) : task ? "#e5b567" : "var(--line)";
         return (
-          <button key={`${c.file}:${c.start}`} className="block w-full rounded border-l-4 bg-raise/50 px-2 py-1.5 text-left hover:bg-raise" style={{ borderLeftColor: color }}
+          <button key={`${c.file}:${c.start}`} className="block w-full min-w-0 overflow-hidden rounded border-l-4 bg-raise/50 px-2 py-1.5 text-left hover:bg-raise" style={{ borderLeftColor: color }}
             onClick={() => void followJump(root, { kind: "file", file: c.file, line: c.line, column: 1, url: null, page: 0, x: 0, y: 0 })}>
             <div className="flex items-center gap-1.5 text-[11px]">
               {c.author && <span className="rounded px-1.5 py-px font-semibold text-[var(--on-acc)]" style={{ background: color }} data-no-i18n>@{c.author}</span>}
               {task && <span className="rounded bg-warn/20 px-1.5 py-px font-semibold text-warn">TODO</span>}
-              <span className="ml-auto truncate font-mono text-dim" data-no-i18n>{c.file}:{c.line}</span>
+              <span className="ml-auto min-w-0 truncate font-mono text-dim" title={`${c.file}:${c.line}`} data-no-i18n>{c.file}:{c.line}</span>
             </div>
-            <div className="mt-0.5 text-[13px]" data-no-i18n>{(task ? c.message.replace(TASK_RE, "") : c.message) || <i className="text-dim">(vide)</i>}</div>
+            <div className="mt-0.5 break-words text-[13px] [overflow-wrap:anywhere]" data-no-i18n>{(task ? c.message.replace(TASK_RE, "") : c.message) || <i className="text-dim">(vide)</i>}</div>
           </button>
         );
       })}

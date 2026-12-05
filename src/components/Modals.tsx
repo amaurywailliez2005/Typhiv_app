@@ -17,6 +17,7 @@ import { SettingsModal } from "./SettingsModal";
 import { HelpModal } from "./HelpModal";
 import { MyTemplates } from "./MyTemplates";
 import { ToolsModal } from "./ToolsModal";
+import { ReadyModal } from "./ReadyModal";
 import { GitManageModal } from "./GitManage";
 
 const close = () => useStore.setState({ modal: null });
@@ -58,6 +59,7 @@ export function Modals() {
     case "my-templates": return <MyTemplates />;
     case "save-template": return <SaveTemplateModal root={modal.root} />;
     case "tools": return <ToolsModal root={modal.root} onClose={close} />;
+    case "ready": return <ReadyModal root={modal.root} onClose={close} />;
     case "tag": return <TagModal root={modal.root} commit={modal.commit} />;
     case "publish": return <PublishModal root={modal.root} />;
   }

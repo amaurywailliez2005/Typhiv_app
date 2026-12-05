@@ -78,9 +78,9 @@ select, input, textarea { background: var(--bg); color: var(--fg); border: 1px s
 .cm-selectionBackground { position: absolute; background: color-mix(in srgb, var(--acc) 30%, transparent); }
 
 /* Niveau d'affichage propre à l'éditeur : son curseur et sa sélection ne passent jamais par-dessus une fenêtre. */
-.cm-editor { position: relative; z-index: 0; isolation: isolate; height: 100%; background: var(--bg); color: var(--fg); font-family: var(--font-mono); font-size: 13px; }
+.cm-editor { position: relative; z-index: 0; isolation: isolate; height: 100%; background: var(--bg); color: var(--fg); font-family: var(--font-mono); font-size: var(--code-size, 13px); }
 .cm-editor.cm-focused, .cm-editor .cm-content, .cm-editor .cm-content:focus, .cm-editor .cm-scroller:focus { outline: none !important; }
-.cm-scroller { font-family: var(--font-mono); line-height: 20px; overflow: auto !important; min-height: 0; }
+.cm-scroller { font-family: var(--font-mono); line-height: calc(var(--code-size, 13px) * 1.54); overflow: auto !important; min-height: 0; }
 /* La colonne de code occupe toujours toute la largeur disponible (jamais une colonne étroite pendant une sélection). */
 .cm-editor .cm-content { flex: 1 1 0% !important; width: auto !important; max-width: none !important; min-width: 0; padding: 6px 0 300px; }
 /* On peut dérouler d'environ 15 lignes au-delà de la fin, pas plus. */
@@ -140,3 +140,24 @@ select, input, textarea { background: var(--bg); color: var(--fg); border: 1px s
 .cm-tooltip.cm-tooltip-hover { background: var(--raise); border: 1px solid var(--line); border-radius: 6px; max-width: 520px; }
 .cm-typst-tip { max-height: 240px; overflow: auto; padding: 6px 9px; font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
 .cm-typst-tip pre { margin: 0; font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+.cm-typst-tip .cm-fn-kind { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--acc); margin-bottom: 2px; }
+.cm-typst-tip .cm-fn-usage { font-weight: 600; }
+.cm-typst-tip .cm-fn-doc { margin-top: 4px; }
+.cm-typst-tip .cm-fn-where { margin-top: 5px; font-size: 11px; color: var(--dim); }
+
+/* Réponses de l'assistant IA : le rendu Markdown, adapté au panneau (thème clair ou sombre, petite taille). */
+.ai-md { line-height: 1.5; overflow-wrap: anywhere; }
+.ai-md p { margin: .3em 0; } .ai-md h1, .ai-md h2, .ai-md h3 { font-size: 1.05em; margin: .6em 0 .2em; border: 0; padding: 0; }
+.ai-md code, .ai-md pre, .ai-md th { background: var(--raise); color: var(--fg); }
+.ai-md a { color: var(--acc); } .ai-md blockquote { color: var(--dim); border-color: var(--line); }
+.ai-md th, .ai-md td { border-color: var(--line); }
+
+/* Modifications proposées par l'IA, dans l'éditeur : ancien texte barré en rouge, nouveau texte en vert dessous. */
+.cm-ai-del { background: color-mix(in srgb, var(--bad) 22%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 70%, transparent); }
+.cm-ai-add { margin: 2px 0 4px; border-left: 3px solid var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); border-radius: 0 4px 4px 0; }
+.cm-ai-add pre { margin: 0; padding: 2px 8px; white-space: pre-wrap; font-family: var(--font-mono); font-size: inherit; color: var(--fg); }
+.cm-ai-note { padding: 2px 8px; font-style: italic; color: var(--dim); font-family: var(--font-sans); font-size: 12px; }
+.cm-ai-bar { display: flex; gap: 6px; padding: 2px 8px 4px; font-family: var(--font-sans); font-size: 12px; }
+.cm-ai-bar button { border-radius: 4px; padding: 1px 8px; cursor: pointer; }
+.cm-ai-yes { background: var(--ok); color: var(--on-acc); }
+.cm-ai-no { background: var(--raise); color: var(--fg); border: 1px solid var(--line); }

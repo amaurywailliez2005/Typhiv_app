@@ -102,6 +102,32 @@ fn exports_pdf() {
     assert_eq!(&std::fs::read(&dest).unwrap()[..5], b"%PDF-");
 }
 
+/// Cherche un texte brut dans un PDF (métadonnées XMP et dictionnaire Info ne sont pas compressés).
+fn pdf_has(bytes: &[u8], needle: &str) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+#[test]
+fn exports_standard_pdf_with_date_and_pdfa_on_request() {
+    let d = project();
+    let e = Engine::new();
+    let r = req(d.path(), "main.typ", HashMap::new());
+    // PDF normal : date de création renseignée, pas de déclaration PDF/A.
+    let normal = d.path().join("build/normal.pdf");
+    e.export(&r, &normal, "pdf", 150).unwrap();
+    let b = std::fs::read(&normal).unwrap();
+    assert!(pdf_has(&b, "CreationDate"), "date de création absente");
+    assert!(!pdf_has(&b, "pdfaid:part"));
+    // PDF/A-2b : déclaré dans les métadonnées, toujours un vrai PDF.
+    let archive = d.path().join("build/archive.pdf");
+    let files = e.export(&r, &archive, "pdfa", 150).unwrap();
+    assert_eq!(files.len(), 1);
+    let a = std::fs::read(&archive).unwrap();
+    assert_eq!(&a[..5], b"%PDF-");
+    assert!(pdf_has(&a, "pdfaid:part"), "déclaration PDF/A absente");
+    assert!(pdf_has(&a, "2</pdfaid:part>") || pdf_has(&a, "pdfaid:part=\"2\""), "PDF/A partie 2 attendue");
+}
+
 #[test]
 fn click_in_preview_jumps_to_source_and_back() {
     let d = project();

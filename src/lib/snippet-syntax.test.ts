@@ -22,3 +22,15 @@ describe("snippets VS Code", () => {
     expect(parseCodeSnippets("")).toEqual([]);
   });
 });
+
+describe("fichier de snippets mal formé (écrit à la main)", () => {
+  it("ignore ce qui n'a pas la bonne forme au lieu de planter", () => {
+    expect(parseCodeSnippets("[1, 2]")).toEqual([]);
+    expect(parseCodeSnippets('"texte"')).toEqual([]);
+    const got = parseCodeSnippets('{ "a": 3, "b": { "prefix": 12, "body": ["x", 4, null] }, "c": { "body": null }, "d": { "prefix": ["p"], "body": "y", "description": 5 } }');
+    expect(got).toEqual([
+      { name: "b", prefix: "12", body: "x\n4\n", description: "" },
+      { name: "d", prefix: "p", body: "y", description: "5" },
+    ]);
+  });
+});

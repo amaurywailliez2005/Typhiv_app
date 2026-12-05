@@ -11,7 +11,11 @@ Dis toujours honnêtement ce qui n'a PAS été testé sur un vrai Windows ou un 
 - Le texte de l'interface est écrit **en français dans le code** ; les traductions anglaise et allemande
   sont dans `src/i18n/en.ts` et `src/i18n/de.ts`, avec **exactement les mêmes clés** (un test le vérifie).
   Toute nouvelle phrase visible = une entrée dans les deux fichiers.
-- **Pas d'IA intégrée**, **pas de co-édition en direct**, et tout ce qui marche hors ligne doit continuer à marcher.
+- **Pas de co-édition en direct**, et tout ce qui marche hors ligne doit continuer à marcher.
+- L'**assistant IA** (demandé par l'utilisateur) reste **facultatif et désactivé par défaut** : il ne lit que les fichiers texte
+  du projet ouvert, ses modifications ne s'appliquent qu'après « Accepter » (une par une ou toutes), et ses clés vont dans
+  le trousseau du système (jamais dans le dépôt). Consignes par projet : fichier `consignes-ia.md` à la racine du projet.
+  Garder ce module léger : un appel HTTP par question, sans nouvelle dépendance.
 - Des tests **réels et sérieux** pour chaque changement (pas de version « vite fait »).
 - Ne jamais mettre de clé, jeton ou mot de passe dans le dépôt (`*.key` est ignoré par Git).
 
@@ -24,7 +28,7 @@ Dis toujours honnêtement ce qui n'a PAS été testé sur un vrai Windows ou un 
 - Vérifier le code Tauri : `cargo check -p typhive` (long à froid, rapide ensuite)
 - Compiler l'application pour l'utilisateur (PowerShell) : `npm.cmd run build:fast`
   - ne **jamais** lancer `cargo clean` (la compilation devient très longue)
-  - l'installateur sort dans `src-tauri\target\release\bundle\nsis\`
+  - l'installateur sort dans `target\release\bundle\nsis\` (à la racine du projet, pas dans `src-tauri`)
   - cet `.exe` local n'a PAS de mise à jour automatique
 
 ## Publier une version (mise à jour automatique)
@@ -47,11 +51,16 @@ Dis toujours honnêtement ce qui n'a PAS été testé sur un vrai Windows ou un 
   (une protection de branche pourrait en interdire la création).
 
 ## Pas encore vérifié sur une vraie machine
-Persistance de la connexion GitHub sur plusieurs semaines, Git embarqué (MinGit), mise à jour automatique de bout en bout,
+(Vérifié par l'utilisateur en décembre 2026 : la mise à jour automatique fonctionne et la connexion GitHub survit à une mise à jour.)
+Persistance de la connexion GitHub sur plusieurs semaines, Git embarqué (MinGit),
+zoom à deux doigts sur un vrai pavé tactile (testé seulement par calcul ; sous Windows il arrive comme Ctrl + molette),
+aperçus des modèles officiels (adresses `thumbnails/…-small.webp` vérifiées sur 3 modèles seulement),
 renommage qui ne change que la casse, vrai plein écran, rotation EXIF dans « Alléger les grosses images »,
-existence du dépôt `typhive-app/templates`, vitesse de démarrage réelle (WebView2).
+existence du dépôt `typhive-app/templates`, vitesse de démarrage réelle (WebView2),
+assistant IA contre les vrais services (Gemini, Ollama, Groq, OpenRouter, Claude : testés seulement contre un faux serveur ;
+noms de modèles par défaut écrits de mémoire, à vérifier en cas d'erreur 404).
 
 ## Livraison
 Avant de dire « c'est fait » : typage + tests passent. Résume en quelques phrases ce qui change pour l'utilisateur,
 puis donne la commande exacte à lancer s'il y en a une.
-Un état du projet plus détaillé existe dans le Projet « TYPST_APP » (`claude/typhive-etat-du-projet.md`) et dans `README.md`.
+Un état du projet plus détaillé existe dans le Projet « TYPST_APP » (`claude/typhive-etat-du-projet.md`) et dans `DEVELOPPEMENT.md` (le `README.md` est la page de présentation pour les utilisateurs).

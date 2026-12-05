@@ -64,12 +64,17 @@ export function parseJsonc(text: string): unknown {
 
 export function parseCodeSnippets(text: string): VsSnippet[] {
   if (!text.trim()) return [];
-  const data = parseJsonc(text) as Record<string, { prefix?: string | string[]; body?: string | string[]; description?: string }>;
-  return Object.entries(data ?? {}).flatMap(([name, d]) => {
-    if (!d || d.body === undefined) return [];
-    const prefix = Array.isArray(d.prefix) ? (d.prefix[0] ?? "") : (d.prefix ?? "");
-    const body = Array.isArray(d.body) ? d.body.join("\n") : d.body;
-    return [{ name, prefix, body, description: d.description ?? "" }];
+  const data = parseJsonc(text);
+  if (!data || typeof data !== "object" || Array.isArray(data)) return [];
+  // Fichier parfois écrit à la main : tout ce qui n'a pas la bonne forme est ignoré ou converti en texte.
+  const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
+  return Object.entries(data as Record<string, unknown>).flatMap(([name, raw]) => {
+    if (!raw || typeof raw !== "object") return [];
+    const d = raw as { prefix?: unknown; body?: unknown; description?: unknown };
+    if (d.body === undefined || d.body === null) return [];
+    const prefix = Array.isArray(d.prefix) ? str(d.prefix[0]) : str(d.prefix);
+    const body = Array.isArray(d.body) ? d.body.map(str).join("\n") : str(d.body);
+    return [{ name, prefix, body, description: str(d.description) }];
   });
 }
 

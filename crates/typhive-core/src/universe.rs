@@ -194,19 +194,30 @@ fn data_url(b: &[u8]) -> Option<String> {
     image_mime(b).map(|m| format!("data:{m};base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
 }
 
-/// Vignette (première page) d'un modèle, en data URL ; téléchargée une fois puis gardée sur le disque.
-pub async fn thumb(data: &Path, base: &str, name: &str, version: &str) -> Result<String> {
+/// Adresse de l'aperçu (première page) d'un modèle sur Typst Universe : petite image (~15 Ko) pour la liste,
+/// grande (jusqu'à ~500 Ko) quand on agrandit. Vérifié en décembre 2026 sur plusieurs modèles.
+pub fn thumb_url(base: &str, name: &str, version: &str, large: bool) -> String {
+    let base = base.trim_end_matches('/');
+    if large {
+        format!("{base}/thumbnails/{name}-{version}.webp")
+    } else {
+        format!("{base}/thumbnails/{name}-{version}-small.webp")
+    }
+}
+
+/// Aperçu d'un modèle, en data URL. Rien n'est gardé sur le disque (l'interface le garde en mémoire le temps de la
+/// session) : parcourir des centaines de modèles ne remplit pas l'ordinateur. Hors ligne : pas d'aperçu.
+pub async fn thumb(data: &Path, base: &str, name: &str, version: &str, large: bool) -> Result<String> {
     if !valid_name(name) || !valid_version(version) {
         return Err(Error::msg("Modèle inconnu."));
     }
-    let file = universe_dir(data).join("thumbs").join(format!("{name}-{version}.img"));
-    if let Some(u) = std::fs::read(&file).ok().and_then(|b| data_url(&b)) {
-        return Ok(u);
+    // Anciennes versions : vignettes rangées sur le disque. On fait le ménage une fois.
+    let old = universe_dir(data).join("thumbs");
+    if old.is_dir() {
+        let _ = std::fs::remove_dir_all(&old);
     }
-    let bytes = get(&format!("{base}/{name}-{version}-thumb.webp"), MAX_THUMB).await?;
-    let url = data_url(&bytes).ok_or_else(|| Error::msg("Vignette illisible."))?;
-    let _ = fsx::write_atomic(&file, &bytes);
-    Ok(url)
+    let bytes = get(&thumb_url(base, name, version, large), MAX_THUMB).await?;
+    data_url(&bytes).ok_or_else(|| Error::msg("Aperçu illisible."))
 }
 
 /// Extrait le dossier `template_path` d'une archive `.tar.gz` de paquet dans `dest` (créé au besoin).

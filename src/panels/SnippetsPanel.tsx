@@ -123,20 +123,22 @@ export function SnippetsPanel() {
           {!closed.has(cat) && list.map((s) => (
             <div key={s.id} className="mb-1.5 rounded bg-raise p-2">
               <div className="flex items-start justify-between gap-1">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1 truncate font-medium">{s.name}
-                    <span className={"rounded px-1 text-[9px] font-normal " + (s.scope === "project" ? "bg-acc text-[var(--on-acc)]" : "bg-line text-dim")} title={s.scope === "project" ? "Stocké dans .vscode/typst.code-snippets du projet" : "Disponible dans tous tes projets"}>{s.scope === "project" ? "Projet" : "Application"}</span>
+                <div className="min-w-0 flex-1">
+                  {/* Nom sur sa propre ligne (coupé avec « … » s'il est long), étiquette et préfixe en dessous : rien ne passe sous les boutons. */}
+                  <div className="truncate font-medium" title={s.name} data-no-i18n>{s.name}</div>
+                  <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1">
+                    <span className={"shrink-0 rounded px-1 text-[9px] font-normal " + (s.scope === "project" ? "bg-acc text-[var(--on-acc)]" : "bg-line text-dim")} title={s.scope === "project" ? "Stocké dans .vscode/typst.code-snippets du projet" : "Disponible dans tous tes projets"}>{s.scope === "project" ? "Projet" : "Application"}</span>
+                    {s.prefix && <span className="truncate font-mono text-[11px] text-dim" data-no-i18n>{s.prefix} + Tab</span>}
                   </div>
-                  {s.prefix && <div className="font-mono text-[11px] text-dim">{s.prefix} + Tab</div>}
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <Btn kind="primary" onClick={() => insertSnippet(s)}>Insérer</Btn>
                   {root && <button title={s.scope === "project" ? "Rendre disponible dans tous les projets" : "Garder seulement dans ce projet"} className="text-dim hover:text-fg" onClick={() => void moveSnippetScope(root, s)}>⇄</button>}
                   <button title="Modifier" className="text-dim hover:text-fg" onClick={() => setEdit({ ...s })}>✎</button>
                   <button title="Supprimer" className="text-dim hover:text-bad" onClick={() => persist(snippets.filter((x) => x.id !== s.id))}>✕</button>
                 </div>
               </div>
-              <pre className="mt-2 max-h-12 overflow-hidden font-mono text-[11px] text-dim">{s.body}</pre>
+              <pre className="mt-2 max-h-12 overflow-hidden whitespace-pre-wrap break-all font-mono text-[11px] text-dim" data-no-i18n>{s.body}</pre>
               <button onClick={() => setRec(rec === s.id ? null : s.id)}
                 className={cx("mt-1.5 rounded border px-2 py-0.5 font-mono text-[11px]", rec === s.id ? "animate-pulse border-acc text-acc" : "border-line text-dim hover:text-fg")}>
                 {rec === s.id ? "Appuyez sur la combinaison… (Échap : annuler, ⌫ : effacer)" : s.shortcut || "Définir un raccourci"}

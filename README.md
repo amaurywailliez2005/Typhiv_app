@@ -1,135 +1,123 @@
 # Typhive
 
-Éditeur Typst **local** avec Git et GitHub intégrés (Tauri 2 + Rust + React/TypeScript/Tailwind).
-Typst 0.15 est embarqué dans l'application : rien d'autre à installer que Git.
+**Écrivez vos rapports en Typst, sur votre ordinateur, gratuitement — même sans internet.**
 
-## Prérequis
-- Rust (stable) : https://rustup.rs
-- Node 20+ (LTS) : https://nodejs.org
-- Windows : Build Tools C++ de Visual Studio ; Git **n'est pas nécessaire** pour l'utilisateur final (MinGit est embarqué)
-- Mac / Linux : Git installé sur le système
-- Linux : `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libssl-dev pkg-config build-essential`
-- macOS : Xcode Command Line Tools · Windows : WebView2 + Build Tools C++
+Typhive est un éditeur pour [Typst](https://typst.app), le langage moderne pour faire de beaux documents
+(rapports, travaux de semestre, CV, présentations…). Vous écrivez à gauche, le PDF se met à jour à droite.
+Tout reste sur votre ordinateur ; GitHub sert, si vous le voulez, à garder l'historique et à travailler à plusieurs.
 
-## Lancer
-```bash
-npm install
-cargo install tauri-cli --version "^2" --locked
-cargo tauri dev            # développement
-cargo tauri build          # installateur (.deb/.AppImage/.dmg/.msi/.exe)
-```
-Sous PowerShell, si `npm` est bloqué : `npm.cmd install`.
+<!-- Capture : docs/captures/editeur.png (voir docs/captures/A-FAIRE.md)
+![Typhive : le code à gauche, le PDF à droite](docs/captures/editeur.png)
+-->
 
-### Git embarqué (Windows)
-`cargo tauri build` télécharge automatiquement MinGit (Git for Windows, GPL v2) dans `src-tauri/resources/mingit`
-et l'ajoute à l'installateur : l'utilisateur n'a rien d'autre à installer. Pour le préparer à la main : `npm run prepare:git`.
-Si le téléchargement échoue, le build continue et Typhive utilisera le Git installé sur l'ordinateur.
+> **Version d'essai (bêta).** Typhive est utilisé au quotidien sous Windows, mais il est encore jeune :
+> gardez une copie de vos documents importants et signalez ce qui ne va pas (voir plus bas).
 
-### Journal d'erreurs
-`Réglages → Afficher le journal d'erreurs` ouvre le fichier `typhive.log` (jetons et mots de passe masqués) à envoyer en cas de bug.
-Tests : `cargo test -p typhive-core` (moteur, Git avec vrais conflits, GitHub simulé) et `npx vitest run`.
-`./target/debug/typhive /chemin/projet` ouvre directement un dossier.
+---
 
-## Connexion GitHub
-1. github.com → Settings → Developer settings → **OAuth Apps → New**, cochez **Enable Device Flow** (URL de callback quelconque).
-2. Copiez le **Client ID** (aucun secret) dans Typhive : Partage → Se connecter → « Par le navigateur ».
-3. Un code s'affiche, vous le validez sur github.com. Le jeton est stocké dans le trousseau du système (repli : fichier 0600).
+## Pourquoi Typhive ?
 
-**Session durable** : le jeton est lu localement au lancement (aucun appel réseau n'est nécessaire pour afficher « connecté »). Il n'est effacé que par « Déconnexion » ou si GitHub le révoque vraiment (réponse 401) ; une coupure réseau, un trousseau lent ou un GitHub en panne ne vous déconnectent jamais. La connexion et le changement de compte sont aussi disponibles sur la page d'accueil. Un jeton d'OAuth App n'expire pas ; il reste valable tant que vous ne le révoquez pas sur github.com.
+| | Typhive | Éditeur web de Typst |
+|---|---|---|
+| Prix | Gratuit, sans limite | Gratuit avec limites, options payantes |
+| Sans internet | ✔ Tout fonctionne | ✘ |
+| Où sont vos fichiers | Dans un dossier normal de votre ordinateur | Sur leurs serveurs |
+| Travailler à plusieurs | Par GitHub (chacun à son tour, versions) | En direct, en même temps |
+| Langue de l'interface | Français, anglais, allemand | Anglais |
 
-Alternative sans OAuth App : onglet « Jeton d'accès » avec un Personal Access Token (droit `repo`).
-Sans connexion, tout fonctionne en local ; Git seul suffit pour l'historique, les tags et les retours en arrière.
+Si vous avez besoin d'écrire **à plusieurs en même temps sur la même page**, l'éditeur web de Typst reste plus adapté.
+Typhive est fait pour travailler **seul ou chacun sur sa partie**, sans dépendre d'internet.
 
-## Client ID intégré (connexion en un clic)
-Créez une fois l'OAuth App (ci-dessus), puis mettez son Client ID **public** (`Ov23li…`) dans `src-tauri/github-client-id.txt`
-(ou variable `TYPHIVE_GITHUB_CLIENT_ID` à la compilation). Les utilisateurs n'ont alors plus rien à saisir.
+## Ce que vous pouvez faire
 
-## Fonctions
-- **Éditeur** : aperçu en direct, erreurs traduites, orthographe fr/en/de (dictionnaire perso), recherche, plan, symboles, bibliographie (BibTeX/Hayagriva, DOI), commentaires `@nom`, collage d'images, compteur de mots/pages.
-- **Export** : PDF, PNG, SVG ; archive zip (avec ou sans Git) ; « Nettoyer avant publication » (retire les commentaires de relecture).
-- **Outils** (Outils du projet) : **vérifier les fichiers** (cassés, « probablement utilisés » parce que leur nom est cité dans une bibliothèque ou un fichier de données, jamais utilisés — avec aperçu, cases à cocher et suppression), réduire les images, polices du dossier `fonts/`, **paquets Typst téléchargés à l'avance**, **sauvegardes**, enregistrer comme **modèle**.
-- **Git** : état, versions, historique, **comparaison côte à côte de deux versions**, étiquettes, conflits guidés, synchronisation.
-- **GitHub** : publier, cloner (Fichiers → Cloner…, Ctrl+Maj+O), collaborateurs, **invitations reçues et nouvelles versions des collaborateurs dans la cloche** (vérifié toutes les 5 min).
-- **Mode local** (Réglages) : masque Git/Partage ; sauvegardes automatiques toutes les 10 min (20 dernières, restauration réversible).
-- **Modèles de projet** : 7 modèles inclus hors ligne (rapport, **travail de semestre, rapport de laboratoire, CV, compte rendu de réunion, présentation**, lettre — sans paquet, testés à la compilation) + dépôt GitHub de modèles (`typhive-app/templates` par défaut, modifiable dans Réglages, dépôts personnalisés possibles). Format d'un dépôt : un dossier par modèle contenant `template.json` (`{"name","description"}`), `preview.png` facultatif et les fichiers du projet ; `{{name}}` est remplacé par le nom du projet.
-- **Édition** : Ctrl+P ouverture rapide (fichiers, titres, étiquettes, snippets) · panneau **Mise en forme** pour débutants (gras, titres, listes, tableau, image…) · **aide au survol** des fonctions Typst et **Ctrl+clic = aller à la définition** · **mise en forme du code** (typstyle, Ctrl+Alt+L) · **mode présentation** plein écran (F5) · **renommer une étiquette** `<nom>` et tous ses `@nom` (panneau Bibliographie).
-- **Fichiers** : glisser-déposer pour déplacer (les `#include`, `#image`… suivent, bouton Annuler) · ✋ « je travaille sur ce fichier » (marqueur partagé dans `.typhive/claims.json`, avertissement à l'ouverture par un collègue).
-- **Dupliquer / modèles** : Dossier ▾ → « Dupliquer ce projet… » (avec ou sans historique) ; « Ce projet est un modèle… » marque le dossier (bandeau « Mettre à jour le modèle » / « Créer un projet à partir de celui-ci »).
-- **Versions automatiques** (Réglages) : « Version automatique » toutes les X minutes si le projet a changé ; regroupées dans l'historique, locales jusqu'à « Envoyer ».
-- **Zotero** : exporter la collection en *Better BibTeX* « Garder à jour » vers `refs.bib` ; Typhive relit le fichier au retour dans la fenêtre (voir l'aide).
-- **Langues** : interface français / anglais / allemand. Aide « Comment ça marche » (F1) et visite guidée au premier lancement.
+- **Voir le PDF en direct** pendant que vous écrivez ; un clic sur le PDF vous amène au code, et l'aperçu suit votre curseur.
+- **Comprendre les erreurs** : elles sont expliquées en français, soulignées dans le code.
+- **Corriger l'orthographe** en français, anglais et allemand, avec votre dictionnaire personnel.
+- **Partir d'un modèle** : rapport, travail de semestre, rapport de laboratoire, CV, compte rendu, présentation, lettre
+  (inclus, sans internet), ou un des modèles officiels de Typst (avec aperçu de la première page).
+- **Mettre en forme sans connaître Typst** : panneau « Mise en forme » (gras, titres, listes, tableau, image…),
+  coller une image directement, morceaux de code tout prêts.
+- **Gérer la bibliographie** (BibTeX, DOI, Zotero) et les renvois (`@figure`, `@chapitre`).
+- **Vérifier avant de rendre** : le bouton « ✓ Prêt ? » liste les erreurs, les choses à faire oubliées,
+  les passages surlignés, les figures sans légende et les traductions vides.
+- **Exporter** en PDF, PNG ou SVG, ou tout le projet en archive zip.
+- **Garder l'historique et collaborer** avec GitHub : versions, retour en arrière, conflits expliqués pas à pas.
+  En **mode simple**, Typhive enregistre et envoie votre travail tout seul.
+- **Assistant IA (facultatif, désactivé au départ)** : il lit seulement les fichiers de votre projet et propose des
+  modifications que vous acceptez ou refusez une par une. Plusieurs services gratuits possibles, ou une IA sur votre ordinateur.
 
-## Publier des versions et mises à jour automatiques
-`.github/workflows/release.yml` construit les installateurs Windows, macOS (Intel et Apple Silicon) et Linux quand vous poussez une étiquette :
-`git tag v0.1.0 && git push origin v0.1.0` (une version brouillon est créée sur GitHub).
-Pour activer la **mise à jour automatique** : `npx tauri signer generate -w typhive.key` (la clé privée `*.key` est ignorée par Git : elle ne part jamais sur GitHub ; gardez-en une copie hors du dossier), puis dans le dépôt GitHub : secret `TAURI_SIGNING_PRIVATE_KEY` (contenu de `typhive.key`, + `…_PASSWORD` si besoin) et variable `TYPHIVE_UPDATER_PUBKEY` (contenu de `typhive.key.pub`).
-Sans cette clé, l'application se compile normalement, sans mise à jour automatique.
+## Comment commencer
 
-## Mises à jour de Typst et de Git : automatiques
-`.github/workflows/watch-upstream.yml` regarde chaque lundi si Typst (crates.io) ou Git for Windows ont une nouvelle version.
-Typst : mise à jour de `Cargo.toml`, tests, puis **pull request** (ou une *issue* si le code doit être adapté). Git : pull request pour republier (MinGit est téléchargé à chaque build).
-Vous fusionnez la PR, poussez une étiquette `vX.Y.Z`, et le .exe est reconstruit ; les utilisateurs reçoivent la mise à jour dans Typhive.
-Vérification manuelle : `node scripts/check-upstream.mjs`.
+1. **Téléchargez** l'installateur de la dernière version :
+   [page des versions](https://github.com/amaurywailliez2005/Typhiv_app/releases/latest)
+   — sous Windows, le fichier qui finit par `-setup.exe`.
+2. **Installez-le.** Windows peut afficher « Windows a protégé votre ordinateur » : l'application n'est pas encore
+   signée par un certificat payant. Cliquez sur **Informations complémentaires**, puis **Exécuter quand même**.
+3. **Créez un projet** : sur la page d'accueil, « Nouveau projet », choisissez un modèle et un dossier.
+4. **Écrivez** dans le code à gauche ; le PDF se met à jour à droite. Appuyez sur **F1** à tout moment pour l'aide.
+5. **Exportez** votre PDF avec le bouton « ⬇ Exporter ».
 
-## Correction de grammaire (facultative, en ligne)
-Réglages → « Vérifier aussi la grammaire » : le texte (sans le code) est envoyé à LanguageTool (service public ou serveur personnel). Désactivé par défaut.
+Facultatif : connectez-vous à **GitHub** (panneau Partage) pour sauvegarder vos versions en ligne et inviter des camarades.
+Rien d'autre à installer : Typst et Git sont inclus dans Typhive.
 
-## Compiler vite
-- **Gardez le dossier `src-tauri/target`** d'une version à l'autre (ne le supprimez pas, ne lancez pas `cargo clean`) : seul ce qui a changé est recompilé. Le plus simple est d'extraire la nouvelle archive **par-dessus** l'ancien dossier `typhive` en remplaçant les fichiers.
-- `npm.cmd install` n'est utile que si `package.json` a changé.
-- `npm.cmd run build:fast` ne fabrique que l'installateur `-setup.exe` (au lieu de tous les formats) : le plus rapide.
-- Le profil `release` est réglé pour compiler vite (pas de LTO, 16 unités). Les versions publiées par GitHub Actions repassent en optimisation maximale.
+Au premier lancement, une courte visite guidée montre où se trouve chaque chose.
 
-## Raccourcis
-Ctrl+K palette · Ctrl+P ouverture rapide · F5 présentation · Ctrl+Alt+L formater · Ctrl+S enregistrer+compiler · Ctrl+Shift+F recherche · Ctrl+J curseur → aperçu · Ctrl+B panneau latéral · clic dans l'aperçu → code.
-Snippets : raccourci libre (panneau Snippets) ou `préfixe` + Tab.
+## Raccourcis utiles
 
-## Limites connues
-GitHub uniquement (pas GitLab) · pas de séparateur redimensionnable ·  **non testé sous Windows/macOS** (Git embarqué MinGit, installateurs et mise à jour automatique à vérifier lors du premier build) · le dépôt de modèles par défaut `typhive-app/templates` est à créer (ou changer dans Réglages).
+| Touches | Action |
+|---|---|
+| Ctrl+S | Enregistrer et compiler |
+| Ctrl+K | Palette : toutes les commandes |
+| Ctrl+P | Ouvrir un fichier, un titre ou une étiquette |
+| Ctrl+J | Montrer dans le PDF l'endroit du curseur |
+| Deux doigts / Ctrl + molette | Zoomer le PDF ou le code (Ctrl+0 : taille normale du code) |
+| F5 | Présentation plein écran |
+| F1 | Aide |
 
-## Partage, contacts et catalogue de snippets
+## Vos données
 
-- **Contacts** (panneau Partage) : enregistrez un surnom + identifiant GitHub une fois ; le surnom s'affiche dans la liste des collaborateurs et l'historique, et on invite en choisissant dans la liste. Un bouton copie un message d'invitation pour quelqu'un qui n'a pas encore de compte.
-- **Fichiers partagés** (panneau Partage) : pour chaque fichier, qui l'a ajouté/modifié/supprimé en dernier et quand, avec filtres. Un fichier supprimé reste récupérable dans l'historique.
-- **Catalogue de snippets** (panneau Snippets) : dépôt GitHub contenant `snippets.json` (liste de `{ name, category, prefix, body, description }`), copie gardée hors ligne ; dépôts supplémentaires configurables.
+- Vos documents restent dans **vos dossiers**, sur votre ordinateur. Typhive n'a **aucun compte** et n'envoie
+  **aucune statistique**.
+- Internet n'est utilisé que si vous le demandez : GitHub, modèles officiels de Typst, paquets Typst,
+  vérification de grammaire en ligne (désactivée au départ), assistant IA (désactivé au départ).
+- La connexion GitHub et les clés d'IA sont gardées dans le coffre sécurisé de votre système, jamais dans vos projets.
+- Si vous activez l'assistant IA, le texte de votre projet est envoyé au service d'IA que **vous** choisissez,
+  selon ses propres règles. Avec Ollama ou LM Studio, rien ne quitte votre ordinateur.
 
-## Affichage de l'éditeur (important)
+## Systèmes
 
-- La fenêtre ne défile jamais ; seuls l'éditeur, l'aperçu et les panneaux ont leur défilement (un filet de sécurité remet à zéro tout défilement parasite).
-- Les couleurs de la syntaxe et la mise en page de base de CodeMirror sont écrites en **CSS statique** (`src/index.css`, classes `tok-*`) : elles ne dépendent d'aucun style injecté à l'exécution. En plus, `tauri.conf.json` contient `dangerousDisableAssetCspModification: ["style-src"]` : sans cela, Tauri ajoute un « nonce » à la politique de sécurité et le moteur web ignore `'unsafe-inline'`, ce qui bloque les styles dynamiques de CodeMirror (éditeur décalé, sans couleurs, qui ne défile pas).
-- Séparateur code / aperçu : glisser la barre entre les deux (double-clic : rétablir) ; la largeur est mémorisée.
-- Les messages temporaires disparaissent après 5 s (le survol les garde affichés).
-- Écran de lancement : « Bonjour / Hello / Hallo » selon la langue.
-- Page d'accueil : projets récents repliables, retrait un par un ou « Tout effacer » (les dossiers ne sont jamais supprimés).
+- **Windows 10 et 11** : utilisé au quotidien.
+- **macOS et Linux** : les installateurs sont construits automatiquement, mais **pas encore essayés**.
+  Vos retours sont les bienvenus.
 
-## Gérer Git et GitHub sans quitter l'application
+Les mises à jour sont proposées dans l'application dès qu'une nouvelle version est publiée.
 
-Bouton **Gérer Git et GitHub…** sur la page d'accueil (aussi dans le menu « Dossier » et la palette de commandes) :
-- *Sur cet ordinateur* : taille du dépôt, **nettoyer l'historique** (gc), lister puis supprimer les **fichiers non suivis**, **débrancher GitHub**, **supprimer l'historique Git** (les fichiers du projet sont toujours conservés), retirer de la liste des récents. Les actions destructrices demandent un second clic.
-- *Mes dépôts GitHub* : cloner, **supprimer un dépôt** (confirmation en tapant son nom ; GitHub exige un droit supplémentaire, bouton « Autoriser la suppression »).
+## Un problème ? Une idée ?
 
-## Corrections récentes
-- Visite guidée : le cadre et la bulle restent toujours entièrement visibles (cibles au bord de la fenêtre comprises).
-- Mode présentation : page A4 entière visible, zoom (Ctrl+molette / pincement, +/−, glisser, double-clic).
-- Plan du document : le bouton indique l'action possible (« Voir ce fichier seulement » / « Voir le document entier »).
-- Paquets hors ligne : seulement « Paquets utilisés par ce projet » ; message « déjà téléchargés » si tout est en cache.
-- Erreur React #185 (boucle de rendu) à l'ouverture du panneau Snippets : un sélecteur du store fabriquait un tableau neuf à chaque appel. Un test (`selectors.test.ts`) interdit désormais ce motif.
-- L'éditeur permet de dérouler d'environ 15 lignes après la fin du texte, pas plus.
-- Revue complète (`rapport-revue-typhive.md`) : écritures atomiques de tous les fichiers (réglages, comptes, fichiers du projet, CRLF conservé), restauration de sauvegarde sans risque (extraction d'abord, projet intact si l'archive est illisible), plafond de taille des sauvegardes, import zip sécurisé (config Git nettoyée, dossiers `__MACOSX` ignorés), renommage du fichier principal suivi dans la config, renommage ne changeant que la casse, suppression protégée (`.git`, racine), recherche/remplacement insensibles à la casse pour tous les alphabets, noms de projet à caractères spéciaux, pagination GitHub (plus de 100 dépôts), suppression de dépôt refusée si le propriétaire est un autre compte, connexion GitHub tolérante aux coupures réseau, Git durci (hooks/fsmonitor désactivés, version minimale), analyse BibTeX sans plantage, orthographe en temps linéaire.
-- Démarrage : le mot d'accueil est dans le HTML (affiché avant le chargement du code), l'interface n'attend plus ni le réseau ni Git, l'éditeur (CodeMirror) est chargé à la demande, Git est vérifié en arrière-plan.
-- Aperçu : plus de boucle de recompilation sur un document d'une ou deux pages (la barre de défilement ne change plus la largeur disponible).
-- Grammaire : tout le document est vérifié (jusqu'à 180 000 caractères), pas seulement le début.
-- Page de démarrage : trois sections dépliables (Récents, Modèles officiels, Mes modèles). Le bouton « Accueil » (haut de la barre d'icônes) **ferme le projet** et y revient : tout est enregistré, puis Typhive propose d'enregistrer une version et de l'envoyer sur GitHub s'il reste du travail non envoyé (« Rester » annule).
-- **Mode simple de Git** (en haut du panneau Git, « Simple / Avancé ») : Typhive enregistre une version et l'envoie sur GitHub toutes les N minutes (5 à 60), récupère le travail des autres, et le bouton « Synchroniser maintenant » fait la même chose tout de suite. Hors ligne, les versions restent sur l'ordinateur et partent au retour d'internet. L'identité Git est prise du compte GitHub connecté.
-- **Surnoms** : le surnom donné dans « Mes contacts » s'affiche à la place du nom Git (historique, fichiers partagés, réservations ✋, notifications). La personne est reconnue par son identifiant GitHub, retrouvé dans son adresse « noreply ».
-- **Orthographe par fichier ou dossier** : bouton <s>abc</s> dans le panneau Fichiers, ou cases dans le panneau Orthographe. Réglage personnel (propre à l'ordinateur), qui suit les renommages.
-- **Images collées** : le chemin écrit dans le code part du fichier ouvert (`../assets/x.png` depuis `main/chapitre.typ`), comme le veut Typst.
-- **Noms de projet** : les caractères refusés par Windows (`< > : " | ? *`) deviennent `-` dans le nom du dossier ; le titre du document garde le nom complet.
-- Modèles officiels de Typst : catalogue Typst Universe (`packages.typst.org/preview/index.json`), recherche par nom, mot-clé, catégorie, discipline ou auteur, vignette de la première page, agrandissement, création du projet en un clic. Le catalogue, les vignettes et les archives sont gardés sur disque (recherche utilisable hors ligne après un premier chargement). Les paquets importés par le modèle sont téléchargés en arrière-plan à la création.
-- Bandeau « Ce dossier est le modèle… » : bouton ✕ (mémorisé par dossier ; « Afficher le bandeau » et « Mettre à jour le modèle » restent dans le menu « Dossier »).
-- Bouton « ↻ Actualiser » dans le panneau Git et dans les notifications : relit l'état local, récupère les versions des autres et les invitations GitHub, puis dit ce qui a changé.
-- Mode concentration supprimé.
-- Titres de versions en français : les fusions faites par Typhive s'écrivent « Fusion des changements de GitHub (main) » ; les anciens titres automatiques anglais (`Merge remote-tracking branch…`, `Update x.typ`, `Initial commit`…) sont affichés en français ou en allemand dans l'historique.
-- Voyant Git en bas à droite : vert = à jour, orange = à enregistrer ou à envoyer, rouge = à recevoir (version plus récente en ligne), conflit ou fusion en cours. Le rouge passe avant l'orange. Un clic ouvre le panneau Git et revérifie. Vérification automatique toutes les 2 minutes et à chaque retour sur la fenêtre.
-- « ✋ Je travaille sur ce fichier » : la réservation est partagée tout de suite, sans commit ni envoi de votre travail ni récupération chez les autres. Elle est stockée sur une branche technique `typhive-claims` (un seul fichier `claims.json`), construite sans toucher à votre dossier, à votre index ni à votre branche. Quand quelqu'un d'autre travaille sur le fichier ouvert, une barre rouge s'affiche au sommet du code (« Vérifier », « Prendre la main »). Hors ligne, réserver échoue avec un message clair plutôt que de faire croire que c'est partagé. L'ancien fichier `.typhive/claims.json` n'est plus lu.
+Ouvrez une demande dans l'onglet [Issues](https://github.com/amaurywailliez2005/Typhiv_app/issues) :
+dites ce que vous faisiez, ce qui s'est passé, et joignez si possible une capture d'écran.
+Pour un plantage, Réglages → « Afficher le journal d'erreurs » ouvre un fichier à joindre
+(les mots de passe et jetons y sont masqués).
 
+## Pour les développeurs
+
+Comment compiler et modifier Typhive : voir [DEVELOPPEMENT.md](DEVELOPPEMENT.md)
+(Tauri 2, Rust, React / TypeScript, Typst 0.15 embarqué).
+
+---
+
+### In English
+
+Typhive is a free, offline editor for [Typst](https://typst.app) documents, with a live PDF preview,
+spell checking (French, English, German), templates, bibliography tools, Git/GitHub versioning and an optional AI assistant.
+Your files stay on your computer. Download the latest version from the
+[releases page](https://github.com/amaurywailliez2005/Typhiv_app/releases/latest). The interface is available in English
+(Settings → Language). This is a beta: Windows is used daily, macOS and Linux are not tested yet.
+
+### Auf Deutsch
+
+Typhive ist ein kostenloser Offline-Editor für [Typst](https://typst.app)-Dokumente: Live-Vorschau des PDF,
+Rechtschreibprüfung (Deutsch, Französisch, Englisch), Vorlagen, Literaturverzeichnis, Versionen mit Git/GitHub und ein
+optionaler KI-Assistent. Ihre Dateien bleiben auf Ihrem Computer. Download auf der
+[Versionsseite](https://github.com/amaurywailliez2005/Typhiv_app/releases/latest); die Oberfläche gibt es auch auf Deutsch.
+Beta-Version: unter Windows im täglichen Einsatz, macOS und Linux noch nicht getestet.

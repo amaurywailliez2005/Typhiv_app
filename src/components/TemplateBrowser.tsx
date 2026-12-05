@@ -25,22 +25,26 @@ export function Section({ prefKey, title, count, right, children }: { prefKey: s
   );
 }
 
-// ───────── vignettes du catalogue : chargées quand la carte devient visible, 4 à la fois, gardées en mémoire ─────────
+// ───────── aperçus du catalogue ─────────
+// Petite image (~15 Ko) chargée quand la carte devient visible, 4 à la fois ; grande image seulement quand on agrandit.
+// Gardées en mémoire pendant la session (au plus 300), jamais sur le disque.
+const THUMB_KEEP = 300;
 const thumbCache = new Map<string, Promise<string | null>>();
 let running = 0;
 const waiting: (() => void)[] = [];
-function loadThumb(t: UniTemplate): Promise<string | null> {
-  const key = uniId(t);
+function loadThumb(t: UniTemplate, large = false): Promise<string | null> {
+  const key = uniId(t) + (large ? "#grand" : "");
   let p = thumbCache.get(key);
   if (!p) {
     p = new Promise<string | null>((resolve) => {
       const go = () => {
         running++;
-        api.universeThumb(t.name, t.version).then(resolve, () => { thumbCache.delete(key); resolve(null); }).finally(() => { running--; waiting.shift()?.(); });
+        api.universeThumb(t.name, t.version, large).then(resolve, () => { thumbCache.delete(key); resolve(null); }).finally(() => { running--; waiting.shift()?.(); });
       };
       if (running < 4) go(); else waiting.push(go);
     });
     thumbCache.set(key, p);
+    if (thumbCache.size > THUMB_KEEP) thumbCache.delete(thumbCache.keys().next().value!);
   }
   return p;
 }
@@ -151,7 +155,14 @@ export function OfficialTemplates({ tpls }: { tpls: TemplateInfo[] }) {
 function Zoom({ card, onClose, onCreate }: { card: Card; onClose: () => void; onCreate: () => void }) {
   const u = card.uni!;
   const [src, setSrc] = useState<string | null>(null);
-  useEffect(() => { void loadThumb(u).then(setSrc); }, [u]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    // La petite image d'abord (souvent déjà là), puis la grande ; si la grande manque, la petite reste.
+    void loadThumb(u).then((s) => { if (alive && s) setSrc((cur) => cur ?? s); });
+    void loadThumb(u, true).then((b) => { if (!alive) return; if (b) setSrc(b); else void loadThumb(u).then((s) => { if (alive && !s) setFailed(true); }); });
+    return () => { alive = false; };
+  }, [u]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -162,7 +173,7 @@ function Zoom({ card, onClose, onCreate }: { card: Card; onClose: () => void; on
     <div className="fixed inset-0 z-[85] grid place-items-center bg-black/60 p-6" onMouseDown={onClose} role="dialog" aria-label="Aperçu du modèle">
       <div className="flex max-h-full w-full max-w-3xl flex-col gap-3 overflow-auto rounded-lg border border-line bg-pane p-4 shadow-2xl sm:flex-row" onMouseDown={(e) => e.stopPropagation()}>
         <div className="grid min-h-[200px] flex-1 place-items-center rounded bg-white p-1">
-          {src ? <img src={src} alt="" className="max-h-[70vh] w-full object-contain" /> : <span className="text-dim">…</span>}
+          {src ? <img src={src} alt="" className="max-h-[70vh] w-full object-contain" /> : <span className="text-dim">{failed ? "Pas d'aperçu (hors ligne ?)" : "…"}</span>}
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-64">
           <div className="text-[15px] font-semibold" data-no-i18n>{card.name}</div>

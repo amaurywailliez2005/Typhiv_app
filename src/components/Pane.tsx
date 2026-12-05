@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  closePane, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, locateInPreview, openProjectAt, openSecondPane, pickAndOpenProject, setActive,
+  closePane, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, openSecondPane, pickAndOpenProject, setActive,
   setCompileMode, setPref, setView,
 } from "../actions";
 import { currentLang } from "../i18n";
@@ -16,6 +16,7 @@ import { Btn, Seg, cx } from "./ui";
 
 export function Pane({ index, root }: { index: number; root: string }) {
   const project = useStore((s) => s.projects[root]);
+  const follow = useStore((s) => s.settings.prefs["previewFollow"] === true);
   const panes = useStore((s) => s.panes);
   const projects = useStore((s) => s.projects);
   const focus = useStore((s) => s.focus);
@@ -80,13 +81,20 @@ export function Pane({ index, root }: { index: number; root: string }) {
         <div className="ml-auto flex items-center gap-2">
           <Seg value={view} onChange={(v) => setView(root, v)} options={[["both", "Les deux"], ["code", "Code"], ["preview", "Aperçu"]]} />
           <Btn title="Afficher le document en plein écran, page par page (F5)" onClick={() => useStore.setState({ presenting: true })}>▶ Présenter</Btn>
-          <Btn title="Faire apparaître dans l'aperçu l'endroit du curseur (Ctrl+J)" onClick={() => void locateInPreview(root)}>⇢ Aperçu</Btn>
+          <Btn aria-pressed={follow} kind={follow ? "primary" : "plain"}
+            title={follow ? "Activé : l'aperçu suit ce que vous écrivez. Cliquer pour le laisser fixe." : "Cliquer : l'aperçu va à l'endroit du curseur (ou de la sélection) puis suit ce que vous écrivez. Ctrl+J : y aller une seule fois."}
+            onClick={() => void toggleFollow(root)}>⇢ Aperçu</Btn>
           <div className="relative">
             <Btn kind="primary" onClick={() => setPdfMenu(!pdfMenu)}>⬇ Exporter</Btn>
             {pdfMenu && (
-              <div className="absolute right-0 top-8 z-20 w-64 rounded border border-line bg-raise p-1 shadow-xl" onMouseLeave={() => setPdfMenu(false)}>
+              <div className="absolute right-0 top-8 z-20 w-72 rounded border border-line bg-raise p-1 shadow-xl" onMouseLeave={() => setPdfMenu(false)}>
+                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" title="Avant d'envoyer : erreurs, choses à faire, surlignages, figures sans légende, langues vides"
+                  onClick={() => { setPdfMenu(false); useStore.setState({ modal: { type: "ready", root } }); }}>✓ Prêt à rendre ? Vérifier avant d'envoyer…</button>
+                <div className="my-1 border-t border-line" />
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "pdf", "ask"); }}>PDF — enregistrer sous…</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "pdf", "build"); }}>PDF — dossier build/ du projet</button>
+                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" title="Norme d'archivage PDF/A-2b, parfois exigée pour un travail de diplôme ou une administration. Même rendu que le PDF normal."
+                  onClick={() => { setPdfMenu(false); void exportDoc(root, "pdfa", "ask"); }}>PDF/A (archivage) — enregistrer sous…</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "png", "ask"); }}>Images PNG (une par page)…</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "svg", "ask"); }}>Images SVG (une par page)…</button>
               </div>

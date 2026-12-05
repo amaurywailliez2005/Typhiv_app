@@ -4,6 +4,8 @@ import { ensurePage, followJump, setNear } from "../actions";
 import { previews } from "../lib/bridge";
 import { useStore, type Project } from "../store";
 import { cx } from "./ui";
+import { keepUnder, scalePreviewZoom } from "../lib/zoom";
+import { attachPinch } from "../lib/pinch";
 
 /** Demande le dessin de la page quand elle approche de l'écran, et signale quand elle s'en éloigne (pour libérer la mémoire). */
 function useVisible(root: string, hash: string, needs: boolean, px: number, scroller: React.RefObject<HTMLDivElement | null>) {
@@ -60,6 +62,30 @@ export function Preview({ root, project }: { root: string; project: Project }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [zoom, setZoom] = useState(100);
+  // Zoom à deux doigts / Ctrl + molette : le point sous les doigts reste en place (défilement corrigé après le rendu).
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const anchor = useRef<{ x: number; y: number; k: number } | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    return attachPinch(el, (f, cx0, cy0) => {
+      const z = zoomRef.current, next = scalePreviewZoom(z, f);
+      if (next === z) return;
+      const r = el.getBoundingClientRect();
+      const prev = anchor.current;
+      anchor.current = { x: cx0 - r.left, y: cy0 - r.top, k: (prev?.k ?? 1) * (next / z) };
+      zoomRef.current = next;
+      setZoom(next);
+    }, (m) => void api.logEvent("INFO", `aperçu — ${m}`));
+  }, []);
+  useLayoutEffect(() => {
+    const el = box.current, a = anchor.current;
+    anchor.current = null;
+    if (!el || !a) return;
+    el.scrollLeft = keepUnder(el.scrollLeft, a.x, a.k);
+    el.scrollTop = keepUnder(el.scrollTop, a.y, a.k);
+  }, [zoom]);
   const [flash, setFlash] = useState<{ page: number; x: number; y: number; key: number } | null>(null);
   const hits = useStore((s) => s.previewHits);
   const { pages, diagnostics, ok, done, busy } = project.compile;
@@ -83,6 +109,14 @@ export function Preview({ root, project }: { root: string; project: Project }) {
       scrollTo(page, _x, y) {
         const el = box.current?.querySelector<HTMLElement>(`[data-page="${page - 1}"]`);
         if (el && box.current) box.current.scrollTo({ top: el.offsetTop + y * scale - box.current.clientHeight / 3, behavior: "smooth" });
+      },
+      reveal(page, _x, y) {
+        const el = box.current?.querySelector<HTMLElement>(`[data-page="${page - 1}"]`);
+        const b = box.current;
+        if (!el || !b) return;
+        const top = el.offsetTop + y * scale;
+        if (top > b.scrollTop + 40 && top < b.scrollTop + b.clientHeight - 60) return; // déjà sous les yeux
+        b.scrollTo({ top: top - b.clientHeight / 3, behavior: "smooth" });
       },
       flash(page, x, y) {
         setFlash({ page, x, y, key: Date.now() });
@@ -112,9 +146,9 @@ export function Preview({ root, project }: { root: string; project: Project }) {
       <div className="flex items-center justify-between border-b border-line bg-pane px-3 py-1.5 text-[12px]">
         <span className="text-dim">Aperçu · {pages.length} page{pages.length > 1 ? "s" : ""} · clic = aller au code</span>
         <span className="flex items-center gap-2">
-          <button className="text-dim hover:text-fg" onClick={() => setZoom(Math.max(40, zoom - 10))} aria-label="Dézoomer">−</button>
-          <button className="w-10 text-center text-[11px] text-dim hover:text-fg" onClick={() => setZoom(100)} title="Ajuster à la largeur">{zoom}%</button>
-          <button className="text-dim hover:text-fg" onClick={() => setZoom(Math.min(250, zoom + 10))} aria-label="Zoomer">+</button>
+          <button className="text-dim hover:text-fg" onClick={() => setZoom(Math.max(40, Math.round(zoom) - 10))} aria-label="Dézoomer">−</button>
+          <button className="w-10 text-center text-[11px] text-dim hover:text-fg" onClick={() => setZoom(100)} title="Ajuster à la largeur (Ctrl + molette ou deux doigts pour zoomer)">{Math.round(zoom)}%</button>
+          <button className="text-dim hover:text-fg" onClick={() => setZoom(Math.min(250, Math.round(zoom) + 10))} aria-label="Zoomer">+</button>
           <span className={cx(errors.length ? "text-bad" : busy ? "text-warn" : "text-ok")}>
             {errors.length ? `✕ ${errors.length} erreur${errors.length > 1 ? "s" : ""}` : busy ? "Compilation…" : done ? `✓ ${project.compile.ms} ms` : ""}
           </span>
@@ -123,7 +157,7 @@ export function Preview({ root, project }: { root: string; project: Project }) {
       {!ok && pages.length > 0 && (
         <div className="bg-bad/15 px-3 py-1.5 text-[11px] text-bad">Compilation échouée : dernier rendu valide affiché. Voir les erreurs soulignées dans le code.</div>
       )}
-      <div ref={box} className="min-h-0 flex-1 overflow-auto p-5" style={{ scrollbarGutter: "stable" }}>
+      <div ref={box} className="min-h-0 flex-1 overflow-auto p-5" style={{ scrollbarGutter: "stable", touchAction: "pan-x pan-y" }}>
         {pages.length === 0 && (
           <div className="mx-auto mt-16 max-w-sm text-center text-dim">
             {errors.length ? (
@@ -134,7 +168,7 @@ export function Preview({ root, project }: { root: string; project: Project }) {
             ) : done ? "Le document est vide." : "Choisissez un fichier principal (★ dans la liste des fichiers) ou ouvrez un fichier .typ."}
           </div>
         )}
-        <div className="flex flex-col items-center gap-4">
+        <div className="flex w-max min-w-full flex-col items-center gap-4">
           {pages.map((pg) => {
             const w = pg.width * scale, h = pg.height * scale;
             return (

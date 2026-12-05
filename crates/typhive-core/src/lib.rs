@@ -2,6 +2,7 @@
 //! Ce crate ne dépend pas de Tauri, il est donc testable seul (`cargo test -p typhive-core`).
 
 pub mod accounts;
+pub mod ai;
 pub mod backup;
 pub mod bib;
 pub mod snippet_catalog;

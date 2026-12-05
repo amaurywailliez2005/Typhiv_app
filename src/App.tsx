@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
+import { LocalBoundary } from "./components/ErrorBoundary";
 import { allSnippets, init, insertSnippet, pickAndOpenProject } from "./actions";
 import { Modals } from "./components/Modals";
 import { ActivityBar, Banners, CommandPalette, NoticesPanel, ProblemsPanel, SpellMenu, StatusBar, Toasts, Welcome } from "./components/Shell";
@@ -16,16 +17,17 @@ import { RefsPanel } from "./panels/RefsPanel";
 import { SpellPanel } from "./panels/SpellPanel";
 import { QuickOpen } from "./components/QuickOpen";
 import { FormatPanel } from "./panels/FormatPanel";
+import { AiPanel } from "./panels/AiPanel";
 import { SymbolsPanel } from "./panels/SymbolsPanel";
 import { SnippetsPanel } from "./panels/SnippetsPanel";
-import { useStore } from "./store";
+import { dismissModal, useStore } from "./store";
 
 // Chargés à la demande : l'éditeur (CodeMirror), la présentation et la visite guidée ne servent pas à afficher la page d'accueil.
 const Pane = lazy(() => import("./components/Pane").then((m) => ({ default: m.Pane })));
 const Presentation = lazy(() => import("./components/Presentation").then((m) => ({ default: m.Presentation })));
 const Tour = lazy(() => import("./components/Tour").then((m) => ({ default: m.Tour })));
 
-const TITLES = { files: "Fichiers", search: "Recherche", git: "Git", snippets: "Snippets", symbols: "Symboles et formules", refs: "Bibliographie et références", comments: "Commentaires de relecture", spell: "Orthographe", outline: "Plan du document", format: "Mise en forme", share: "Partage" } as const;
+const TITLES = { files: "Fichiers", search: "Recherche", git: "Git", snippets: "Snippets", symbols: "Symboles et formules", refs: "Bibliographie et références", comments: "Commentaires de relecture", spell: "Orthographe", outline: "Plan du document", format: "Mise en forme", share: "Partage", ai: "Assistant IA" } as const;
 
 /** Durée minimale d'affichage du mot d'accueil, mesurée depuis le début du chargement de la page. */
 const SPLASH_MIN_MS = 450;
@@ -69,6 +71,8 @@ function AppMain() {
       if (t instanceof HTMLElement && (t.scrollTop || t.scrollLeft)) {
         const cs = getComputedStyle(t);
         if (cs.overflowX !== "auto" && cs.overflowX !== "scroll" && cs.overflowY !== "auto" && cs.overflowY !== "scroll") { t.scrollTop = 0; t.scrollLeft = 0; }
+        // Défilement horizontal interdit (panneaux latéraux) : un texte trop long ne doit jamais décaler le panneau.
+        else if (t.scrollLeft && (cs.overflowX === "hidden" || cs.overflowX === "clip")) t.scrollLeft = 0;
       }
     };
     window.addEventListener("scroll", h, true);
@@ -105,7 +109,8 @@ function AppMain() {
               {TITLES[panel]}{project && panes.length > 1 && <span className="ml-1 normal-case">· {project.name}</span>}
             </div>
             {/* pt-1 : laisse la place au contour de sélection (3 px) d'un champ placé tout en haut, sinon il est coupé. */}
-            <div className="min-h-0 flex-1 overflow-auto pt-1">
+            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pt-1">
+              <LocalBoundary label={`panneau ${panel}`} resetKey={panel + "|" + (focusRoot ?? "")}>
               {project ? (
                 panel === "files" ? <FilesPanel project={project} /> :
                 panel === "search" ? <SearchPanel project={project} /> :
@@ -113,6 +118,7 @@ function AppMain() {
                 panel === "outline" ? <OutlinePanel project={project} /> :
                 panel === "share" ? <SharePanel project={project} /> :
                 panel === "format" ? <FormatPanel project={project} /> :
+                panel === "ai" ? <AiPanel project={project} /> :
                 panel === "symbols" ? <SymbolsPanel project={project} /> :
                 panel === "refs" ? <RefsPanel project={project} /> :
                 panel === "comments" ? <CommentsPanel project={project} /> :
@@ -124,13 +130,14 @@ function AppMain() {
                   <button className="text-acc hover:underline" onClick={() => void pickAndOpenProject()}>Ouvrir un dossier…</button>
                 </div>
               )}
+              </LocalBoundary>
             </div>
           </aside>
         )}
         <main className={cx("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", drop && "ring-2 ring-inset ring-acc")}>
           {/* La vue de démarrage recouvre les dossiers sans les fermer : leur éditeur et leur aperçu restent tels quels. */}
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden" ref={(el) => { if (el) { if (home) el.setAttribute("inert", ""); else el.removeAttribute("inert"); } }}>
-            <Suspense fallback={null}>{panes.map((r, i) => <Pane key={r} index={i} root={r} />)}</Suspense>
+            <Suspense fallback={null}>{panes.map((r, i) => <LocalBoundary key={r} label="dossier ouvert"><Pane index={i} root={r} /></LocalBoundary>)}</Suspense>
           </div>
           {(panes.length === 0 || home) && <div className="absolute inset-0 z-10 flex bg-bg"><Welcome /></div>}
           {drop && <div className="pointer-events-none absolute inset-0 grid place-items-center bg-acc/10 text-lg">Déposez pour importer dans le dossier sélectionné</div>}
@@ -139,13 +146,13 @@ function AppMain() {
       <ProblemsPanel />
       <StatusBar />
       <Toasts />
-      <Modals />
+      <LocalBoundary label="fenêtre" onClose={dismissModal}><Modals /></LocalBoundary>
       <SpellMenu />
       <NoticesPanel />
       <Suspense fallback={null}><Tour /></Suspense>
       <CommandPalette />
       <QuickOpen />
-      <Suspense fallback={null}><Presentation /></Suspense>
+      <LocalBoundary label="présentation" onClose={() => useStore.setState({ presenting: false })}><Suspense fallback={null}><Presentation /></Suspense></LocalBoundary>
     </div>
   );
 }

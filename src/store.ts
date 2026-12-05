@@ -16,7 +16,7 @@ export interface Notice {
   root?: string;
 }
 
-export type Panel = "files" | "search" | "git" | "snippets" | "symbols" | "refs" | "comments" | "spell" | "outline" | "share" | "format";
+export type Panel = "files" | "search" | "git" | "snippets" | "symbols" | "refs" | "comments" | "spell" | "outline" | "share" | "format" | "ai";
 export type CompileMode = "main" | "current";
 
 /** `url` est nul tant que la page n'a pas été dessinée (elle ne l'est que lorsqu'elle devient visible). */
@@ -77,6 +77,7 @@ export type Modal =
   | { type: "compare"; root: string; a: string; b: string }
   | { type: "settings" }
   | { type: "tools"; root: string }
+  | { type: "ready"; root: string }
   | { type: "save-template"; root: string }
   | { type: "help" }
   | { type: "my-templates" }
@@ -256,3 +257,11 @@ export const askConfirm =(o: { title: string; message: string; confirm?: string;
   new Promise<boolean>((resolve) =>
     useStore.setState({ modal: { type: "confirm", title: o.title, message: o.message, confirm: o.confirm ?? "Confirmer", cancel: o.cancel, danger: o.danger ?? false, resolve } }),
   );
+
+/** Ferme la fenêtre ouverte en répondant « annuler » à une question en attente (sinon l'action qui attend resterait bloquée). */
+export function dismissModal() {
+  const m = useStore.getState().modal;
+  useStore.setState({ modal: null });
+  if (m?.type === "confirm") m.resolve(false);
+  else if (m?.type === "prompt" || m?.type === "choice") m.resolve(null);
+}
