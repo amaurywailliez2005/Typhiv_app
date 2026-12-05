@@ -1636,4 +1636,11 @@ export const EN: Record<string, string> = {
   "Supprimer l'étiquette « {name} », ici et sur GitHub ? (Les versions ne sont pas touchées.)": "Delete the tag “{name}”, here and on GitHub? (Versions are not affected.)",
   "Supprimer l'étiquette « {name} » ? (Les versions ne sont pas touchées.)": "Delete the tag “{name}”? (Versions are not affected.)",
   "Étiquette retirée de l'ordinateur, mais pas de GitHub : {err}": "Tag removed from this computer, but not from GitHub: {err}",
+  "Le fichier des consignes de l'IA ne peut pas être supprimé (vous pouvez le déplacer ou le renommer : l'IA le retrouve partout). Pour ne plus l'utiliser, videz-le.": "The AI instructions file cannot be deleted (you can move or rename it: the AI finds it anywhere). To stop using it, empty it.",
+  "Sur un dépôt personnel, GitHub ne propose qu'un seul rôle : lecture et écriture.": "On a personal repository, GitHub offers only one role: read and write.",
+  "Lecture et écriture": "Read and write",
+  "Ce dépôt appartient à votre compte personnel : GitHub n'y propose qu'un seul rôle, « lecture et écriture ». Pour choisir Lecture seule ou Admin, il faut placer le dépôt dans une organisation GitHub (gratuite).": "This repository belongs to your personal account: GitHub offers only one role there, “read and write”. To choose Read only or Admin, the repository must be in a GitHub organization (free).",
+  "Ce dépôt appartient à un compte personnel : GitHub n'y permet qu'un seul rôle pour les collaborateurs (lecture et écriture). Les rôles « Lecture » et « Admin » n'existent que pour les dépôts d'une organisation GitHub.": "This repository belongs to a personal account: GitHub allows only one role for collaborators there (read and write). The “Read” and “Admin” roles only exist for repositories of a GitHub organization.",
+  "Erreur GitHub : Ce dépôt appartient à un compte personnel : GitHub n'y permet qu'un seul rôle pour les collaborateurs (lecture et écriture). Les rôles « Lecture » et « Admin » n'existent que pour les dépôts d'une organisation GitHub.": "GitHub error: This repository belongs to a personal account: GitHub allows only one role for collaborators there (read and write). The “Read” and “Admin” roles only exist for repositories of a GitHub organization.",
+  "Projet ouvert : {name}\n{root}": "Open project: {name}\n{root}",
 };

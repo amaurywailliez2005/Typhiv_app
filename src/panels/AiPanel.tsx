@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errMsg, type AiRequest } from "../api";
 import { openExternal, openFile, refreshTree, setBuffer, setPref } from "../actions";
 import { currentLang } from "../i18n";
-import { addMsg, aiConfig, deleteChat, dropLastError, loadChats, newChat, renameChat, saveChats, setEditState, splitCode, toSend, withProjectProvider, type AiChats, type AiMsg } from "../lib/ai";
+import { findInstructions, INSTRUCTIONS_FILE, addMsg, aiConfig, deleteChat, dropLastError, loadChats, newChat, renameChat, saveChats, setEditState, splitCode, toSend, withProjectProvider, type AiChats, type AiMsg } from "../lib/ai";
 import { addReviews, decide, hasReview, parseKey, reviewKey, setDecider, type Review } from "../lib/ai-review";
 import { t } from "../i18n";
 import { applyEdit, editLines, fixQuestion, matchPath, parseEdits, placeEdit, showAt, usefulText, type AiEdit, type EditState, type FailedEdit } from "../lib/ai-edits";
@@ -14,8 +14,7 @@ import { PresetOptions, PresetSettings } from "../components/AiSettings";
 
 type Scope = "none" | "file" | "project";
 
-const INSTRUCTIONS_FILE = "consignes-ia.md";
-const INSTRUCTIONS_TEMPLATE = "# Consignes pour l'assistant IA\n\nÉcrivez ici ce que l'IA doit toujours respecter dans ce projet. Par exemple :\n\n- Le document est en anglais, ton formel.\n- Citer les sources avec @clé (fichier bibliography.bib).\n- Ne pas modifier metadata.typ.\n";
+const INSTRUCTIONS_TEMPLATE = "# Consignes pour l'assistant IA\n\nÉcrivez ici ce que l'IA doit toujours respecter dans ce projet. Par exemple :\n\n- Le document est en anglais, ton formel.\n- Citer les sources avec @clé (fichier bibliography.bib).\n- Ne pas modifier metadata.typ.\n- Pour tout nouveau texte, imiter le style de main/01-intro.typ (titres, figures, tableaux, ton).\n\nL'IA suit déjà le style du projet (langue, titres, fonctions, réglages) : ce fichier sert à préciser ce qu'elle ne peut pas deviner. Il peut être rangé dans n'importe quel dossier.\n";
 /** Sites où coller la demande (versions web gratuites). */
 const SITES: [string, string][] = [
   ["ChatGPT", "https://chatgpt.com"], ["Gemini", "https://gemini.google.com"], ["Claude", "https://claude.ai"], ["Copilot", "https://copilot.microsoft.com"],
@@ -294,10 +293,12 @@ function AiChatView({ project }: { project: Project }) {
   };
 
   const openInstructions = async () => {
-    if (!getProject(root)?.tree.some((e) => e.path === INSTRUCTIONS_FILE)) {
+    // Déjà écrites (même déplacées dans un autre dossier) : on les ouvre ; sinon on les crée dans « settings ».
+    const found = findInstructions((getProject(root)?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path));
+    if (!found) {
       try { await api.createFile(root, INSTRUCTIONS_FILE, INSTRUCTIONS_TEMPLATE); await refreshTree(root); } catch (e) { toast("error", errMsg(e)); return; }
     }
-    await openFile(root, INSTRUCTIONS_FILE);
+    await openFile(root, found ?? INSTRUCTIONS_FILE);
   };
 
   return (

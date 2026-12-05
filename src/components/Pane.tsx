@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  closePane, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, openSecondPane, pickAndOpenProject, setActive,
+  closePane, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, pickAndOpenProject, setActive,
   setCompileMode, setPref, setView,
 } from "../actions";
-import { currentLang } from "../i18n";
+import { currentLang, t } from "../i18n";
 import { clampPreviewPct, pctFromPointer, PREVIEW_DEFAULT } from "../lib/split";
 import { basename } from "../lib/tree";
 import { isDirty, useStore, type Project } from "../store";
@@ -68,11 +68,17 @@ export function Pane({ index, root }: { index: number; root: string }) {
       onMouseDown={() => useStore.setState({ focus: index })}>
       <header className="relative flex flex-wrap items-center gap-2 border-b border-line bg-pane px-2 py-1.5">
         {split ? (
-          <select value={root} onChange={(e) => e.target.value === "__open" ? void pickAndOpenProject(index) : void openProjectAt(e.target.value, index)} className="px-1 py-1 text-[12px] font-medium">
+          <select value={root} onChange={(e) => e.target.value === "__open" ? void pickAndOpenProject(index) : void openProjectAt(e.target.value, index)} className="max-w-[20rem] px-1 py-1 text-[13px] font-semibold text-acc">
             {Object.keys(projects).map((r) => <option key={r} value={r}>{projects[r].name}</option>)}
             <option value="__open">Ouvrir un autre dossier…</option>
           </select>
-        ) : <span className="px-1 font-medium">{project.name}</span>}
+        ) : (
+          <span className="flex min-w-0 max-w-[24rem] items-center gap-1.5 rounded-md border border-acc/40 bg-acc/10 px-2 py-0.5 text-[14px] font-semibold text-acc"
+            title={t("Projet ouvert : {name}\n{root}", { name: project.name, root })}>
+            <span aria-hidden>📁</span>
+            <span className="truncate" data-no-i18n>{project.name}</span>
+          </span>
+        )}
         <Seg value={project.compileMode} onChange={(m) => setCompileMode(root, m)} options={[
           ["main", "Fichier principal", `Compile ${project.main ?? "(aucun)"} et tout ce qu'il inclut`],
           ["current", "Fichier ouvert", "Compile uniquement l'onglet actif"],
@@ -101,7 +107,6 @@ export function Pane({ index, root }: { index: number; root: string }) {
             )}
           </div>
           <Btn title="Zip, polices, fichiers inutilisés, images lourdes" onClick={() => useStore.setState({ modal: { type: "tools", root } })}>Outils</Btn>
-          {!split && <Btn title="Ouvrir un second dossier côte à côte pour comparer" onClick={() => void openSecondPane()}>Comparer…</Btn>}
           <div className="relative">
             <Btn title="Changer ou fermer le dossier" onClick={() => setDirMenu(!dirMenu)}>Dossier ▾</Btn>
             {dirMenu && (

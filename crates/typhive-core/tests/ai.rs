@@ -351,6 +351,7 @@ fn project_info_gives_version_main_cursor_and_user_instructions() {
     let d = project();
     let mut ov = HashMap::new();
     ov.insert("chap.typ".to_string(), "#import \"@preview/cetz:0.3.0\"\n= Méthodes\nA\n= Analysis\nB\n".to_string());
+    std::fs::create_dir_all(d.path().join("settings")).unwrap();
     std::fs::write(d.path().join(INSTRUCTIONS_FILE), "Ton formel, citations avec @.").unwrap();
     let w = Where { main: Some("main.typ".into()), active: Some("chap.typ".into()), line: Some(5), problems: Some("erreur chap.typ:3:1 : unknown variable: foo".into()) };
     let s = project_info(d.path(), &w, &ov);
@@ -476,4 +477,29 @@ fn prompt_has_an_example_the_order_warning_and_the_cheatsheet() {
     assert!(p.contains("Aide-mémoire Typst") && p.contains("#bibliography(") && p.contains("table.header"), "{p}");
     // L'exemple ne contient aucun espace parasite en début de ligne (continuation de chaîne Rust).
     assert!(!p.contains("\n    "), "{p}");
+}
+
+#[test]
+fn instructions_are_found_wherever_the_file_was_moved() {
+    use typhive_core::ai::find_instructions;
+    assert_eq!(INSTRUCTIONS_FILE, "settings/consignes-ia.md", "nouveau fichier : dans le dossier settings");
+    assert_eq!(find_instructions(["main.typ", "consignes-ia.md"]).as_deref(), Some("consignes-ia.md"), "ancien emplacement");
+    assert_eq!(find_instructions(["main.typ", "docs/notes/Consignes_IA.md"]).as_deref(), Some("docs/notes/Consignes_IA.md"), "déplacé, autre casse");
+    assert_eq!(find_instructions(["consigneia.md"]).as_deref(), Some("consigneia.md"));
+    // Plusieurs : settings/ d'abord, puis la racine, puis le plus proche de la racine.
+    assert_eq!(find_instructions(["a/b/consignes-ia.md", "consignes-ia.md", "settings/consignes-ia.md"]).as_deref(), Some("settings/consignes-ia.md"));
+    assert_eq!(find_instructions(["a/b/consignes-ia.md", "consignes-ia.md"]).as_deref(), Some("consignes-ia.md"));
+    assert_eq!(find_instructions(["a/b/consignes-ia.md", "x/consignes-ia.md"]).as_deref(), Some("x/consignes-ia.md"));
+    assert_eq!(find_instructions(["main.typ", "consignes.md", "ia.md"]), None);
+    assert_eq!(find_instructions(["settings/consigne.ia.md"]).as_deref(), Some("settings/consigne.ia.md"), "nom avec un point");
+    assert_eq!(find_instructions(["consignes-ia.md.bak", "consignes-ia.txt"]), None);
+
+    // De bout en bout : consignes déplacées dans un dossier quelconque, toujours lues et pas répétées comme fichier.
+    let d = project();
+    std::fs::create_dir_all(d.path().join("divers")).unwrap();
+    std::fs::write(d.path().join("divers/consignes-ia.md"), "Toujours au passé simple.").unwrap();
+    let w = Where { main: Some("main.typ".into()), active: None, line: None, problems: None };
+    let full = build_system(Some(d.path()), "fr", Scope::Project, &w, &HashMap::new());
+    assert!(full.contains("Toujours au passé simple."));
+    assert!(!full.contains("===== divers/consignes-ia.md"));
 }

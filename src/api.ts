@@ -94,7 +94,7 @@ export interface GhUser { login: string; id: number; name: string; avatar_url: s
 export interface DeviceCode { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number }
 export interface Repo { name: string; full_name: string; private: boolean; html_url: string; clone_url: string; description: string | null }
 export interface Collaborator { login: string; avatar_url: string; role: "read" | "write" | "admin"; pending: boolean; invitation_id: number | null }
-export interface RepoInfo { owner: string; name: string; private: boolean; html_url: string }
+export interface RepoInfo { owner: string; name: string; private: boolean; html_url: string; personal?: boolean }
 export interface Published { repo: Repo; pushed: boolean; note: string | null }
 export interface LoginEvent { status: "done" | "expired" | "cancelled" | "error"; user: GhUser | null; error: string | null }
 export interface Blob { mime: string; data: string }

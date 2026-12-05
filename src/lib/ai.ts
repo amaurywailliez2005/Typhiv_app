@@ -209,3 +209,6 @@ export function splitCode(src: string): Part[] {
   if (rest.trim()) out.push({ type: "text", text: rest.trim() });
   return out;
 }
+
+/** Emplacement d'un NOUVEAU fichier de consignes pour l'IA. */
+export { INSTRUCTIONS_FILE, findInstructions, isInstructionsFile } from "./instructions";

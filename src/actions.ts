@@ -17,6 +17,7 @@ import { loadSession, restorable, saveSession } from "./lib/session";
 import { accountOfProject, accountToSwitchTo, withProjectAccount } from "./lib/accounts";
 import { currentLang, detectLang, setLang, startI18n, t, type UiLang } from "./i18n";
 import { withoutTeamNotices } from "./lib/notices";
+import { deletesInstructions } from "./lib/instructions";
 import { leaveQuestion } from "./lib/leave";
 import { startNotifications } from "./notifications";
 import { followSpellOffRename, loadProjectWords, warmSpelling } from "./spell-actions";
@@ -754,6 +755,7 @@ function forgetEntry(root: string, path: string) {
 export async function deleteEntry(root: string, path: string) {
   const p = getProject(root);
   if (p?.main === path) return toast("error", "C'est le fichier principal : désignez-en un autre (★) avant de le supprimer.");
+  if (deletesInstructions(path, (p?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path))) return toast("error", "Le fichier des consignes de l'IA ne peut pas être supprimé (vous pouvez le déplacer ou le renommer : l'IA le retrouve partout). Pour ne plus l'utiliser, videz-le.");
   const ok = await askConfirm({
     title: "Supprimer",
     message: `Supprimer « ${path} » ? Les fichiers déjà validés avec Git peuvent être retrouvés dans l'historique.`,
@@ -769,8 +771,10 @@ export async function deleteEntry(root: string, path: string) {
 /** Supprime plusieurs fichiers sans nouvelle boîte de confirmation (la confirmation a eu lieu dans la fenêtre appelante). Renvoie ceux qui ont été supprimés. */
 export async function removeEntries(root: string, paths: string[]): Promise<string[]> {
   const main = getProject(root)?.main;
+  const files = (getProject(root)?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path);
   const done: string[] = [];
   for (const path of paths) {
+    if (deletesInstructions(path, files)) { toast("error", "Le fichier des consignes de l'IA ne peut pas être supprimé (vous pouvez le déplacer ou le renommer : l'IA le retrouve partout). Pour ne plus l'utiliser, videz-le."); continue; }
     if (path === main) { toast("error", "C'est le fichier principal : désignez-en un autre (★) avant de le supprimer."); continue; }
     try { await api.deleteEntry(root, path); done.push(path); forgetEntry(root, path); }
     catch (e) { toast("error", `${path} : ${errMsg(e)}`); }

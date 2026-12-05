@@ -45,7 +45,30 @@ pub struct Repo {
     pub description: Option<String>,
     #[serde(default)]
     pub default_branch: Option<String>,
+    /// Propriétaire (personne ou organisation), tel que GitHub le décrit.
+    #[serde(default)]
+    pub owner: Option<RepoOwner>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RepoOwner {
+    #[serde(default)]
+    pub login: String,
+    /// « User » (compte personnel) ou « Organization ».
+    #[serde(rename = "type", default)]
+    pub kind: String,
+}
+
+impl Repo {
+    /// Dépôt d'un compte personnel : GitHub n'y connaît qu'un seul rôle pour les collaborateurs
+    /// (lecture + écriture) ; « lecture seule » et « admin » n'existent que dans les organisations.
+    pub fn is_personal(&self) -> bool {
+        self.owner.as_ref().map_or(false, |o| o.kind == "User")
+    }
+}
+
+/// Message affiché quand GitHub refuse un rôle sur un dépôt personnel.
+pub const PERSONAL_ROLES: &str = "Ce dépôt appartient à un compte personnel : GitHub n'y permet qu'un seul rôle pour les collaborateurs (lecture et écriture). Les rôles « Lecture » et « Admin » n'existent que pour les dépôts d'une organisation GitHub.";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Collaborator {
@@ -284,6 +307,10 @@ impl GitHub {
             .send()
             .await?;
         let status = r.status();
+        if status.as_u16() == 422 && role != "write" {
+            // Cas courant : dépôt d'un compte personnel, où GitHub refuse tout autre rôle que « écriture ».
+            return Err(Error::GitHub(PERSONAL_ROLES.into()));
+        }
         check(r).await?;
         // 201 = invitation envoyée ; 204 = déjà collaborateur (rôle mis à jour)
         Ok(status.as_u16() == 201)

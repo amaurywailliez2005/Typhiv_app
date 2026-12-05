@@ -166,3 +166,35 @@ describe("service par projet et modifications", () => {
     expect(dropLastError(d, id).chats[0]!.msgs.length).toBe(2);
   });
 });
+
+import { findInstructions, INSTRUCTIONS_FILE } from "./ai";
+describe("fichier de consignes pour l'IA", () => {
+  it("nouveau : dans settings ; existant : trouvé où qu'il soit", () => {
+    expect(INSTRUCTIONS_FILE).toBe("settings/consignes-ia.md");
+    expect(findInstructions(["main.typ", "consignes-ia.md"])).toBe("consignes-ia.md");
+    expect(findInstructions(["docs/notes/Consignes_IA.md"])).toBe("docs/notes/Consignes_IA.md");
+    expect(findInstructions(["a/b/consignes-ia.md", "consignes-ia.md", "settings/consignes-ia.md"])).toBe("settings/consignes-ia.md");
+    expect(findInstructions(["a/b/consignes-ia.md", "x/consignes-ia.md"])).toBe("x/consignes-ia.md");
+    expect(findInstructions(["main.typ"])).toBeNull();
+    expect(findInstructions(["settings/consigne.ia.md"])).toBe("settings/consigne.ia.md");
+    expect(findInstructions(["consignes-ia.md.bak", "consignes-ia.txt"])).toBeNull();
+  });
+});
+
+import { deletesInstructions } from "./instructions";
+describe("le fichier de consignes ne peut pas être supprimé (mais peut être déplacé)", () => {
+  const files = ["main.typ", "settings/consignes-ia.md", "settings/theme.typ", "chap/01.typ"];
+  it("refuse de supprimer le fichier lui-même, quel que soit son nom exact", () => {
+    expect(deletesInstructions("settings/consignes-ia.md", files)).toBe(true);
+    expect(deletesInstructions("Consigne.IA.md", files)).toBe(true);
+  });
+  it("refuse de supprimer le dossier qui le contient", () => {
+    expect(deletesInstructions("settings", files)).toBe(true);
+    expect(deletesInstructions("settings/", files)).toBe(true);
+  });
+  it("laisse supprimer tout le reste", () => {
+    expect(deletesInstructions("settings/theme.typ", files)).toBe(false);
+    expect(deletesInstructions("chap", files)).toBe(false);
+    expect(deletesInstructions("set", files)).toBe(false);
+  });
+});

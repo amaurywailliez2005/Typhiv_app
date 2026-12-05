@@ -110,9 +110,9 @@ export function SharePanel({ project }: { project: Project }) {
                 <div className="min-w-0 flex-1"><div className="truncate"><span data-no-i18n>{nickOf(prefs, c.login)}</span>{nickOf(prefs, c.login) !== c.login && <span className="text-[11px] text-dim" data-no-i18n> @{c.login}</span>}{c.login === user.login && <span className="text-dim"> (vous)</span>}</div>{c.pending && <div className="text-[11px] text-warn">Invitation en attente</div>}</div>
                 {c.login === user.login ? <span className="text-[11px] text-dim">{ROLE[c.role]}</span> : (
                   <>
-                    <select value={c.role} disabled={c.pending} onChange={(e) => void act(() => api.githubInvite(root, c.login, e.target.value), "Rôle mis à jour")} className="py-0.5 text-[11px]">
+                    {info.personal ? <span className="text-[11px] text-dim" title="Sur un dépôt personnel, GitHub ne propose qu'un seul rôle : lecture et écriture.">Lecture et écriture</span> : <select value={c.role} disabled={c.pending} onChange={(e) => void act(() => api.githubInvite(root, c.login, e.target.value), "Rôle mis à jour")} className="py-0.5 text-[11px]">
                       {Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                    </select>
+                    </select>}
                     <button title={c.pending ? "Annuler l'invitation" : "Retirer l'accès"} className="text-dim hover:text-bad"
                       onClick={() => void (async () => { if (await askConfirm({ title: c.pending ? "Annuler l'invitation" : "Retirer l'accès", message: `${c.login} n'aura plus accès à ce dépôt.`, confirm: "Retirer", danger: true })) await act(() => (c.pending && c.invitation_id ? api.githubCancelInvitation(root, c.invitation_id) : api.githubRemoveCollaborator(root, c.login)), "Accès retiré"); })()}>✕</button>
                   </>
@@ -131,11 +131,13 @@ export function SharePanel({ project }: { project: Project }) {
             )}
             <input value={inv.name} onChange={(e) => setInv({ ...inv, name: e.target.value })} placeholder="Identifiant GitHub (ex. mbenali)" className="w-full px-2 py-1.5 text-[12px]" />
             <div className="flex flex-wrap gap-1.5">
-              <select value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })} className="px-1 text-[12px]">{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-              <Btn kind="primary" className="min-w-0 flex-1" disabled={!inv.name.trim()} onClick={() => void act(async () => { const pending = await api.githubInvite(root, inv.name, inv.role); setInv({ ...inv, name: "" }); toast("success", pending ? "Invitation envoyée : la personne doit l'accepter" : "Accès mis à jour"); })}>Envoyer l'invitation</Btn>
+              {!info.personal && <select value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })} className="px-1 text-[12px]">{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
+              <Btn kind="primary" className="min-w-0 flex-1" disabled={!inv.name.trim()} onClick={() => void act(async () => { const pending = await api.githubInvite(root, inv.name, info.personal ? "write" : inv.role); setInv({ ...inv, name: "" }); toast("success", pending ? "Invitation envoyée : la personne doit l'accepter" : "Accès mis à jour"); })}>Envoyer l'invitation</Btn>
             </div>
             <Btn kind="ghost" onClick={() => { void navigator.clipboard?.writeText(`Bonjour ! Je t'invite sur mon projet Typst « ${info.name} » : ${info.html_url}\nCrée un compte GitHub gratuit, envoie-moi ton identifiant, et je t'ajoute.`).then(() => toast("success", "Message d'invitation copié")); }}>Copier un message d'invitation (si la personne n'a pas encore de compte)</Btn>
-            <div className="text-[11px] text-dim">Lecture : voir. Écriture : modifier et envoyer. Admin : gérer les accès.</div>
+            {info.personal
+              ? <div className="text-[11px] text-dim">Ce dépôt appartient à votre compte personnel : GitHub n'y propose qu'un seul rôle, « lecture et écriture ». Pour choisir Lecture seule ou Admin, il faut placer le dépôt dans une organisation GitHub (gratuite).</div>
+              : <div className="text-[11px] text-dim">Lecture : voir. Écriture : modifier et envoyer. Admin : gérer les accès.</div>}
           </div>
 
           <div className="space-y-2 rounded-lg border border-line p-3">

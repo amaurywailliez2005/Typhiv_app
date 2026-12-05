@@ -1351,6 +1351,8 @@ struct RepoInfo {
     name: String,
     private: bool,
     html_url: String,
+    /// Dépôt d'un compte personnel : un seul rôle possible pour les collaborateurs.
+    personal: bool,
 }
 
 /// Dépôt GitHub lié au dossier (via `origin`), ou `None`.
@@ -1363,7 +1365,8 @@ async fn github_repo_info(state: S<'_>, root_path: String) -> Result<Option<Repo
     };
     let token = require_token(&state.store)?;
     let repo = GitHub::new(token).get_repo(&owner, &name).await?;
-    Ok(Some(RepoInfo { owner, name, private: repo.private, html_url: repo.html_url }))
+    let personal = repo.is_personal();
+    Ok(Some(RepoInfo { owner, name, private: repo.private, html_url: repo.html_url, personal }))
 }
 
 async fn slug(state: &AppState, root_path: &str) -> Result<(GitHub, String, String)> {

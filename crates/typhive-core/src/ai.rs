@@ -319,10 +319,11 @@ pub fn project_context(root: &Path, scope: Scope, active: Option<&str>, override
         files.push(a.to_string());
     }
     let tree = project::list_tree(root).unwrap_or_default();
+    let ins_path = find_instructions(tree.iter().filter(|e| !e.is_dir).map(|e| e.path.as_str()));
     if scope == Scope::Project {
         for e in &tree {
             let ext = e.path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-            if !e.is_dir && TEXT_EXT.contains(&ext.as_str()) && !files.contains(&e.path) && !project::is_history_path(&e.path) && e.path != INSTRUCTIONS_FILE {
+            if !e.is_dir && TEXT_EXT.contains(&ext.as_str()) && !files.contains(&e.path) && !project::is_history_path(&e.path) && Some(&e.path) != ins_path.as_ref() {
                 files.push(e.path.clone());
             }
         }
@@ -349,7 +350,26 @@ pub fn project_context(root: &Path, scope: Scope, active: Option<&str>, override
 }
 
 /// Fichier où l'utilisateur écrit ses consignes pour l'IA dans ce projet (partagé avec les collaborateurs par Git).
-pub const INSTRUCTIONS_FILE: &str = "consignes-ia.md";
+/// Emplacement d'un NOUVEAU fichier de consignes (rangé dans le dossier « settings »).
+pub const INSTRUCTIONS_FILE: &str = "settings/consignes-ia.md";
+
+/// Le fichier de consignes du projet, où qu'il soit : `consignes-ia.md` (ou `consigne-ia.md`, `consignes_ia.md`…,
+/// sans tenir compte des majuscules) dans n'importe quel dossier. S'il y en a plusieurs : celui de `settings/`,
+/// puis celui de la racine, puis le plus proche de la racine. Ainsi, le déplacer ne le fait pas oublier.
+pub fn find_instructions<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let is_ins = |p: &str| {
+        let name = p.rsplit('/').next().unwrap_or(p).to_lowercase();
+        let Some(stem) = name.strip_suffix(".md") else { return false };
+        let stem: String = stem.chars().filter(|c| !matches!(c, '-' | '_' | ' ' | '.')).collect();
+        stem == "consignesia" || stem == "consigneia"
+    };
+    let rank = |p: &str| {
+        let low = p.to_lowercase();
+        let depth = p.matches('/').count();
+        (if low.starts_with("settings/") && depth == 1 { 0 } else if depth == 0 { 1 } else { 2 }, depth, p.len())
+    };
+    paths.into_iter().filter(|p| is_ins(p) && !project::is_history_path(p)).min_by_key(|p| rank(p)).map(str::to_string)
+}
 
 /// Partie (titre Typst) dans laquelle se trouve la ligne `line` (comptée à partir de 1).
 pub fn heading_at(text: &str, line: usize) -> Option<String> {
@@ -580,7 +600,9 @@ pub fn project_info(root: &Path, w: &Where, overrides: &HashMap<String, String>)
     if [main_text.as_deref(), active_text.as_deref()].into_iter().flatten().any(multilingual) {
         s.push_str("\nCe document existe en plusieurs langues (branches selon la langue, par ex. fr / en / de) : applique chaque modification à toutes les versions, traduite dans leur langue, sauf si l'utilisateur demande autre chose.\n");
     }
-    if let Some(ins) = project::read_text(root, INSTRUCTIONS_FILE).ok().filter(|t| !t.trim().is_empty()) {
+    let tree = project::list_tree(root).unwrap_or_default();
+    let ins_path = find_instructions(tree.iter().filter(|e| !e.is_dir).map(|e| e.path.as_str()));
+    if let Some(ins) = ins_path.and_then(|p| overrides.get(&p).cloned().or_else(|| project::read_text(root, &p).ok())).filter(|t| !t.trim().is_empty()) {
         let ins: String = ins.chars().take(8000).collect();
         s.push_str(&format!("\nConsignes de l'utilisateur pour ce projet (à respecter) :\n{}\n", ins.trim()));
     }

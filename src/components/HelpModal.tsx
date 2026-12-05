@@ -65,7 +65,6 @@ export const TOPICS: Topic[] = [
       "Code / Aperçu / Les deux : choisit ce qui est affiché.",
       "Présenter (F5) : le document en plein écran, page par page. Ctrl+molette ou pincement du pad pour zoomer, double-clic pour zoomer ou revenir à la page entière, flèches pour tourner les pages.",
       "Exporter : PDF (où vous voulez, ou dans build/), images PNG ou SVG, une par page.",
-      "Comparer… : ouvre un second dossier à côté du premier.",
     ] },
   ] },
   { id: "offline", title: "Sans Internet", body: [

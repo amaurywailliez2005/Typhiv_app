@@ -124,6 +124,34 @@ async fn invite_maps_roles_and_reports_pending() {
 }
 
 #[tokio::test]
+async fn personal_repos_get_a_clear_message_instead_of_validation_failed() {
+    // Réponse réelle de GitHub (vue dans le journal de l'utilisateur) : 422 « Validation Failed ».
+    let (api, log) = serve(vec![(422, r#"{"message":"Validation Failed"}"#), (422, r#"{"message":"Validation Failed"}"#),
+        (422, r#"{"message":"Validation Failed","errors":[{"message":"invitee is already invited"}]}"#)]);
+    let gh = GitHub::new("t").with_api(api);
+    let e = gh.invite("amaury", "essai", "sofia", "read").await.unwrap_err().to_string();
+    assert!(e.contains("compte personnel") && !e.contains("Validation Failed"), "{e}");
+    assert!(gh.invite("amaury", "essai", "sofia", "admin").await.unwrap_err().to_string().contains("organisation"));
+    // Pour le rôle « écriture », toujours possible : on garde l'explication de GitHub.
+    let e = gh.invite("amaury", "essai", "sofia", "write").await.unwrap_err().to_string();
+    assert!(e.contains("already invited"), "{e}");
+    assert_eq!(log.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn repo_tells_whether_it_belongs_to_a_person_or_an_organization() {
+    let (api, _) = serve(vec![
+        (200, r#"{"name":"r","full_name":"amaury/r","private":true,"html_url":"h","clone_url":"c","owner":{"login":"amaury","type":"User"}}"#),
+        (200, r#"{"name":"r","full_name":"labo/r","private":true,"html_url":"h","clone_url":"c","owner":{"login":"labo","type":"Organization"}}"#),
+        (200, r#"{"name":"r","full_name":"x/r","private":true,"html_url":"h","clone_url":"c"}"#),
+    ]);
+    let gh = GitHub::new("t").with_api(api);
+    assert!(gh.get_repo("amaury", "r").await.unwrap().is_personal());
+    assert!(!gh.get_repo("labo", "r").await.unwrap().is_personal());
+    assert!(!gh.get_repo("x", "r").await.unwrap().is_personal());
+}
+
+#[tokio::test]
 async fn remove_and_cancel() {
     let (api, log) = serve(vec![(204, ""), (204, "")]);
     let gh = GitHub::new("t").with_api(api);

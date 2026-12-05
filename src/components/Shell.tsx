@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dirtyPaths } from "../store";
 import {
-  exportDoc, goHome, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, openSecondPane, pickAndOpenProject, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
+  exportDoc, goHome, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, pickAndOpenProject, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
 } from "../actions";
 import { dismissToast, holdToast, releaseToast, useStore, type Panel } from "../store";
 import { api, type GitStatus, type TemplateInfo } from "../api";
@@ -366,7 +366,6 @@ export function CommandPalette() {
       { label: "Cloner depuis GitHub…", run: () => useStore.setState({ modal: { type: "clone" } }) },
       { label: "Mes modèles (renommer, modifier, dupliquer)…", run: () => useStore.setState({ modal: { type: "my-templates" } }) },
       { label: "Gérer Git et GitHub (nettoyer, débrancher, supprimer)…", run: () => useStore.setState({ modal: { type: "git-manage" } }) },
-      { label: "Comparer avec un second dossier", run: () => void openSecondPane() },
       { label: "Basculer le thème", run: toggleTheme },
       { label: "Se connecter à GitHub", run: () => useStore.setState({ modal: { type: "login" } }) },
       { label: "Réglages", run: () => useStore.setState({ modal: { type: "settings" } }) },
