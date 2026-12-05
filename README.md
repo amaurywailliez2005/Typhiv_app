@@ -43,8 +43,31 @@ Typhive est fait pour travailler **seul ou chacun sur sa partie**, sans dépendr
 - **Exporter** en PDF, PNG ou SVG, ou tout le projet en archive zip.
 - **Garder l'historique et collaborer** avec GitHub : versions, retour en arrière, conflits expliqués pas à pas.
   En **mode simple**, Typhive enregistre et envoie votre travail tout seul.
-- **Assistant IA (facultatif, désactivé au départ)** : il lit seulement les fichiers de votre projet et propose des
-  modifications que vous acceptez ou refusez une par une. Plusieurs services gratuits possibles, ou une IA sur votre ordinateur.
+- **Écrire plus vite** : l'éditeur propose les commandes de Typst, mais aussi **vos propres fonctions** (`#let …`)
+  avec leurs paramètres, dès les premières lettres.
+- **Travailler à plusieurs sans se marcher dessus** : « ✋ je travaille dessus » réserve un fichier, et vos collègues
+  le voient ; une notification signale une nouvelle version ou une réservation, et disparaît une fois synchronisé.
+  Les étiquettes (« version rendue », « relu par le prof »…) sont partagées tout de suite.
+- **Pas de mauvaise surprise** : Typhive demande confirmation avant d'enregistrer ou d'envoyer une version
+  dont le document ne compile pas.
+
+## L'assistant IA (facultatif)
+
+Désactivé au départ : rien n'est envoyé tant que vous ne l'activez pas dans les Réglages.
+
+- **Il connaît votre projet** : il lit les fichiers texte du projet ouvert (et seulement eux), les erreurs de compilation
+  et l'endroit où vous êtes, pour rester **dans le style de votre document** (titres, figures, ton).
+- **Il propose, vous décidez** : chaque modification s'affiche (lignes retirées en rouge, ajoutées en vert) ; vous l'acceptez ou la refusez,
+  une par une ou toutes d'un coup. Il peut modifier **plusieurs fichiers en une seule réponse**.
+- **Un clic sur une proposition** ouvre le fichier à l'endroit concerné.
+- **Il ne vous fait pas croire n'importe quoi** : si une proposition vise un passage qui n'existe pas dans votre fichier,
+  Typhive le signale tout de suite, et un bouton lui demande de la refaire.
+- **Vos consignes** : le fichier `settings/consignes-ia.md` (créé en un clic) sert à ajouter vos règles,
+  par exemple « imite le style du chapitre 1 » ou « écris au passé simple ». Il est partagé avec vos collègues ;
+  vous pouvez le déplacer ou le renommer, l'IA le retrouve partout.
+- **Au choix** : plusieurs services avec une offre gratuite (Gemini, Groq, OpenRouter), Claude,
+  ou une IA **sur votre ordinateur** (Ollama, LM Studio) — dans ce cas, rien ne quitte votre ordinateur.
+- Les clés d'accès sont gardées dans le coffre sécurisé de Windows (ou de votre système), jamais dans vos projets.
 
 ## Comment commencer
 
@@ -109,7 +132,8 @@ Comment compiler et modifier Typhive : voir [DEVELOPPEMENT.md](DEVELOPPEMENT.md)
 ### In English
 
 Typhive is a free, offline editor for [Typst](https://typst.app) documents, with a live PDF preview,
-spell checking (French, English, German), templates, bibliography tools, Git/GitHub versioning and an optional AI assistant.
+spell checking (French, English, German), templates, bibliography tools, Git/GitHub versioning and an optional AI assistant
+that reads your project, keeps its style and proposes changes (across several files) that you accept or reject.
 Your files stay on your computer. Download the latest version from the
 [releases page](https://github.com/amaurywailliez2005/Typhiv_app/releases/latest). The interface is available in English
 (Settings → Language). This is a beta: Windows is used daily, macOS and Linux are not tested yet.
@@ -118,6 +142,7 @@ Your files stay on your computer. Download the latest version from the
 
 Typhive ist ein kostenloser Offline-Editor für [Typst](https://typst.app)-Dokumente: Live-Vorschau des PDF,
 Rechtschreibprüfung (Deutsch, Französisch, Englisch), Vorlagen, Literaturverzeichnis, Versionen mit Git/GitHub und ein
-optionaler KI-Assistent. Ihre Dateien bleiben auf Ihrem Computer. Download auf der
+optionaler KI-Assistent, der Ihr Projekt liest, seinen Stil beibehält und Änderungen (auch über mehrere Dateien)
+vorschlägt, die Sie annehmen oder ablehnen. Ihre Dateien bleiben auf Ihrem Computer. Download auf der
 [Versionsseite](https://github.com/amaurywailliez2005/Typhiv_app/releases/latest); die Oberfläche gibt es auch auf Deutsch.
 Beta-Version: unter Windows im täglichen Einsatz, macOS und Linux noch nicht getestet.
