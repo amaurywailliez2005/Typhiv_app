@@ -118,24 +118,41 @@ impl Git {
     /// Pose (`Some`) ou retire (`None`) la réservation d'un fichier, puis la partage. Renvoie l'état final.
     /// Avec un dépôt en ligne, un échec d'envoi (hors ligne, droits) est une erreur : on ne laisse pas croire que c'est partagé.
     pub fn claims_set(&self, path: &str, claim: Option<Claim>, author: &str) -> Result<Claims> {
+        self.claims_set_with(path, claim, author, false)
+    }
+
+    /// Comme `claims_set`. Avec `keep_others`, une réservation d'une AUTRE personne sur ce fichier n'est pas écrasée :
+    /// l'état actuel est renvoyé sans rien changer (à l'interface de demander confirmation, puis de rappeler sans).
+    ///
+    /// Rapide : on part du dernier état connu de GitHub et on envoie directement (un seul échange réseau dans le cas
+    /// courant). Si quelqu'un a changé les réservations entre-temps, GitHub refuse l'envoi ; on relit alors et on recommence.
+    /// Un envoi accepté prouve donc que l'état de départ (et la vérification `keep_others`) était à jour.
+    pub fn claims_set_with(&self, path: &str, claim: Option<Claim>, author: &str, keep_others: bool) -> Result<Claims> {
         if path.trim().is_empty() || path.chars().any(|c| c.is_control()) || path.len() > 500 {
             return Err(Error::msg("Nom de fichier invalide."));
         }
         let remote = self.has_origin();
         let old_local = self.rev_of(LOCAL_REF);
         for attempt in 0..10u64 {
-            self.claims_fetch();
-            let tip = self.claims_tip();
-            let mut map = self.claims_at(&tip);
+            // Relecture en ligne seulement si l'envoi précédent a été refusé, ou si on n'a encore jamais lu la branche.
+            if remote && (attempt > 0 || self.rev_of(REMOTE_REF).is_none()) {
+                self.claims_fetch();
+            }
+            let tip = if remote { self.rev_of(REMOTE_REF).or_else(|| self.rev_of(LOCAL_REF)) } else { self.rev_of(LOCAL_REF) };
+            let current = self.claims_at(&tip);
+            let mut map = current.clone();
             match &claim {
                 Some(c) => {
+                    if keep_others && current.get(path).is_some_and(|o| !same_person(o, c)) {
+                        return Ok(current);
+                    }
                     map.insert(path.to_string(), c.clone());
                 }
                 None => {
                     map.remove(path);
                 }
             }
-            if self.claims_at(&tip) == map {
+            if current == map {
                 return Ok(map); // rien à changer
             }
             let commit = self.claims_commit(&map, &tip, author)?;
@@ -144,16 +161,20 @@ impl Git {
                 return Ok(map);
             }
             let spec = format!("{LOCAL_REF}:{LOCAL_REF}");
-            let (ok, _, err) = self.exec(&["push", "origin", &spec], true)?;
+            let (ok, _, err) = self.exec(&["push", "-q", "--no-verify", "origin", &spec], true)?;
             if ok {
+                // La copie « en ligne » connue est maintenant celle-ci : la prochaine réservation partira d'ici.
+                let _ = self.plumb(&["update-ref", REMOTE_REF, &commit], &[]);
                 return Ok(map);
             }
             let low = err.to_lowercase();
             if low.contains("rejected") || low.contains("non-fast-forward") || low.contains("fetch first") || low.contains("failed to update ref") {
-                // Quelqu'un a réservé en même temps : on attend un court instant (variable, pour ne pas se heurter à nouveau),
-                // puis on relit et on réapplique.
-                let jitter = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() % 90).unwrap_or(0) as u64;
-                std::thread::sleep(std::time::Duration::from_millis(20 + attempt * 25 + jitter));
+                // L'état en ligne a changé (ou quelqu'un réserve en même temps) : on relit puis on réapplique.
+                // Après un premier refus, petite attente variable pour ne pas se heurter à nouveau.
+                if attempt > 0 {
+                    let jitter = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() % 90).unwrap_or(0) as u64;
+                    std::thread::sleep(std::time::Duration::from_millis(20 + attempt * 25 + jitter));
+                }
                 continue;
             }
             // Échec réel : on remet la copie locale comme avant pour ne pas afficher une réservation non partagée.
@@ -168,5 +189,14 @@ impl Git {
             return Err(Error::Git(format!("La réservation n'a pas pu être partagée : {}", super::clean_error(&err))));
         }
         Err(Error::msg("Trop de réservations en même temps : réessayez dans un instant."))
+    }
+}
+
+/// Même personne ? Par identifiant GitHub quand les deux en ont un, sinon par nom affiché.
+pub fn same_person(a: &Claim, b: &Claim) -> bool {
+    if !a.login.is_empty() && !b.login.is_empty() {
+        a.login.eq_ignore_ascii_case(&b.login)
+    } else {
+        a.who == b.who
     }
 }

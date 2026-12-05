@@ -123,7 +123,7 @@ interface State {
   templateOf: Record<string, string | null>;
   /** Vue de démarrage affichée par-dessus les dossiers ouverts (qui restent chargés). */
   home: boolean;
-  claims: Record<string, Record<string, { who: string; since: string }>>;
+  claims: Record<string, Record<string, { who: string; since: string; login?: string }>>;
   quickOpen: boolean;
   presenting: boolean;
   /** Dossier ouvert → modèle personnel qu'il représente (édition d'un modèle « sur place »). */

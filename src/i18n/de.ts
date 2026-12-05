@@ -1617,4 +1617,5 @@ export const DE: Record<string, string> = {
   "Le fichier « {file} » n'existe pas (encore) dans le projet.": "Die Datei „{file}“ gibt es (noch) nicht im Projekt.",
   "Le passage cité par l'IA n'est pas dans ce fichier : il est ouvert, mais sans endroit précis à montrer.": "Die von der KI zitierte Stelle steht nicht in dieser Datei: Sie ist geöffnet, aber ohne genaue Stelle.",
   "Ouvrir le fichier à l'endroit de cette modification": "Datei an der Stelle dieser Änderung öffnen",
+  "{who} a indiqué travailler sur « {path} ». Le réserver quand même à votre nom ?": "{who} hat angegeben, an „{path}“ zu arbeiten. Trotzdem auf Ihren Namen reservieren?",
 };

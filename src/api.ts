@@ -179,7 +179,8 @@ export const api = {
   githubReceivedInvitations: () => c<ReceivedInvitation[]>("github_received_invitations"),
   githubAnswerInvitation: (id: number, accept: boolean) => c<void>("github_answer_invitation", { id, accept }),
   claimsLoad: (rootPath: string) => c<Claims>("claims_load", { rootPath }),
-  claimsSet: (rootPath: string, path: string, claim: { who: string; since: string; login?: string } | null, author: string) => c<Claims>("claims_set", { rootPath, path, claim, author }),
+  /** `keepOthers` : ne pas écraser la réservation d'une autre personne (l'état actuel est alors renvoyé tel quel). */
+  claimsSet: (rootPath: string, path: string, claim: { who: string; since: string; login?: string } | null, author: string, keepOthers = false) => c<Claims>("claims_set", { rootPath, path, claim, author, keepOthers }),
   gitIncoming: (rootPath: string) => c<Commit[]>("git_incoming", { rootPath }).then(readable),
   zipExport: (rootPath: string, dest: string, withGit: boolean) => c<number>("zip_export", { rootPath, dest, withGit }),
   zipImport: (zipPath: string, dest: string) => c<number>("zip_import", { zipPath, dest }),

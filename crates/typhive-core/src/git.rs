@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 
 #[path = "git_claims.rs"]
 mod claims;
-pub use claims::{Claim, Claims, CLAIMS_BRANCH};
+pub use claims::{same_person, Claim, Claims, CLAIMS_BRANCH};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FileStatus {

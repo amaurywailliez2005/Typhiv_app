@@ -1680,17 +1680,34 @@ export async function loadClaims(root: string) {
  */
 export async function toggleClaim(root: string, path: string) {
   if (!getProject(root)?.git?.is_repo) return toast("info", "Activez l'historique (Git) du projet pour partager vos réservations avec vos collègues.");
-  await loadClaims(root);
-  const cur = useStore.getState().claims[root] ?? {};
+  // Rapide : on part des réservations déjà connues (relues toutes les 2 minutes) au lieu de relire GitHub d'abord.
+  // Si elles ont changé entre-temps, GitHub refuse l'envoi et Typhive relit puis recommence ; une réservation d'une
+  // autre personne n'est jamais écrasée sans le demander (keepOthers).
+  const before = useStore.getState().claims[root] ?? {};
   const me = myName();
-  const mine = isMyClaim(cur[path]);
-  if (cur[path] && !mine) {
-    const ok = await askConfirm({ title: "Fichier déjà réservé", message: `${claimWho(cur[path])} a indiqué travailler sur « ${path} ». Le réserver quand même à votre nom ?`, confirm: "Réserver" });
-    if (!ok) return;
+  const mine = isMyClaim(before[path]);
+  const show = (m: Record<string, ClaimInfo>) => useStore.setState((s) => ({ claims: { ...s.claims, [root]: m } }));
+  const askTake = (other: ClaimInfo) => askConfirm({ title: "Fichier déjà réservé", message: t("{who} a indiqué travailler sur « {path} ». Le réserver quand même à votre nom ?", { who: claimWho(other), path }), confirm: "Réserver" });
+  let force = false;
+  if (before[path] && !mine) {
+    if (!(await askTake(before[path]))) return;
+    force = true;
   }
-  const next = await guard(() => api.claimsSet(root, path, mine ? null : { who: me, since: new Date().toISOString(), login: useStore.getState().user?.login ?? "" }, me));
-  if (!next) return;
-  useStore.setState((s) => ({ claims: { ...s.claims, [root]: next } }));
+  const claim = mine ? null : { who: me, since: new Date().toISOString(), login: useStore.getState().user?.login ?? "" };
+  // Affiché tout de suite ; l'envoi à GitHub se fait pendant ce temps (quelques secondes).
+  const optimistic = { ...before };
+  if (claim) optimistic[path] = claim;
+  else delete optimistic[path];
+  show(optimistic);
+  let next = await guard(() => api.claimsSet(root, path, claim, me, !force && !mine));
+  if (next && claim && next[path] && !isMyClaim(next[path])) {
+    // Quelqu'un d'autre l'a réservé juste avant nous.
+    show(next);
+    if (!(await askTake(next[path]))) return;
+    next = await guard(() => api.claimsSet(root, path, claim, me, false));
+  }
+  if (!next) { void loadClaims(root); return; } // échec : on revient à l'état réel
+  show(next);
   const shared = !!getProject(root)?.git?.has_remote;
   toast("success", mine ? "Réservation retirée" : shared ? "Réservé : vos collègues le voient dès leur prochaine vérification (2 minutes au plus)" : "Réservé (ce projet n'est pas encore sur GitHub : personne d'autre ne le voit)");
 }

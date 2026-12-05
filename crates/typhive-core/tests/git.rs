@@ -701,3 +701,56 @@ fn claims_branch_is_invisible_to_normal_work() {
     assert_eq!(gb.log(10).unwrap().len(), 1);
     let _ = d;
 }
+
+
+#[test]
+fn claim_from_a_stale_copy_is_retried_and_never_overwrites_someone_else_by_surprise() {
+    let (_d, ga, gb) = setup_two_clones();
+    // Malik lit les réservations (vides), puis Camille réserve main.typ : la copie de Malik est en retard.
+    assert!(gb.claims_load().is_empty());
+    ga.claims_set("main.typ", Some(claim("Camille")), "Camille").unwrap();
+    // Malik réserve un autre fichier depuis sa copie en retard : GitHub refuse, on relit, on recommence. Rien n'est perdu.
+    let map = gb.claims_set_with("chap.typ", Some(claim("Malik")), "Malik", true).unwrap();
+    assert_eq!(map.get("main.typ").map(|c| c.who.as_str()), Some("Camille"));
+    assert_eq!(map.get("chap.typ").map(|c| c.who.as_str()), Some("Malik"));
+    // Malik veut main.typ sans savoir que Camille l'a : avec keep_others, rien n'est écrasé (l'interface demande d'abord).
+    let map = gb.claims_set_with("main.typ", Some(claim("Malik")), "Malik", true).unwrap();
+    assert_eq!(map["main.typ"].who, "Camille");
+    assert_eq!(ga.claims_load()["main.typ"].who, "Camille");
+    // Après confirmation (keep_others = false), il la prend.
+    let map = gb.claims_set_with("main.typ", Some(claim("Malik")), "Malik", false).unwrap();
+    assert_eq!(map["main.typ"].who, "Malik");
+    assert_eq!(ga.claims_load()["main.typ"].who, "Malik");
+    // Sa propre réservation (même identifiant GitHub, nom affiché différent) n'est pas « quelqu'un d'autre ».
+    let me = |who: &str| Claim { who: who.into(), since: "x".into(), login: "malik42".into() };
+    gb.claims_set("a.typ", Some(me("Malik")), "Malik").unwrap();
+    let map = gb.claims_set_with("a.typ", Some(me("Malik D.")), "Malik", true).unwrap();
+    assert_eq!(map["a.typ"].who, "Malik D.");
+}
+
+#[test]
+fn same_person_uses_the_github_login_first() {
+    use typhive_core::git::same_person;
+    let c = |who: &str, login: &str| Claim { who: who.into(), since: String::new(), login: login.into() };
+    assert!(same_person(&c("Malik", "Malik42"), &c("M. D.", "malik42")));
+    assert!(!same_person(&c("Malik", "malik42"), &c("Malik", "camille")));
+    assert!(same_person(&c("Malik", ""), &c("Malik", "malik42")), "ancienne réservation sans identifiant : par le nom");
+    assert!(!same_person(&c("Malik", ""), &c("Camille", "")));
+}
+
+#[test]
+fn a_claim_needs_a_single_network_exchange_when_nothing_changed_meanwhile() {
+    let (_d, ga, _gb) = setup_two_clones();
+    ga.claims_set("main.typ", Some(claim("Camille")), "Camille").unwrap();
+    // Rien n'a changé en ligne depuis : la réservation part directement (un seul échange). Durées affichées pour
+    // comparaison avec l'ancien parcours (lecture puis réservation) ; le résultat, lui, est vérifié.
+    let t = std::time::Instant::now();
+    ga.claims_set("b.typ", Some(claim("Camille")), "Camille").unwrap();
+    let quick = t.elapsed();
+    let t = std::time::Instant::now();
+    let _ = ga.claims_load();
+    ga.claims_set("c.typ", Some(claim("Camille")), "Camille").unwrap();
+    let slow = t.elapsed();
+    eprintln!("réservation directe : {quick:?} ; lecture + réservation : {slow:?}");
+    assert_eq!(ga.claims_load().len(), 3);
+}

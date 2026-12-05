@@ -833,9 +833,9 @@ async fn claims_load(state: S<'_>, root_path: String) -> Result<typhive_core::gi
 
 /// Pose (`claim` renseigné) ou retire (`null`) une réservation et la partage aussitôt, sans toucher au travail en cours.
 #[tauri::command]
-async fn claims_set(state: S<'_>, root_path: String, path: String, claim: Option<typhive_core::git::Claim>, author: String) -> Result<typhive_core::git::Claims> {
+async fn claims_set(state: S<'_>, root_path: String, path: String, claim: Option<typhive_core::git::Claim>, author: String, keep_others: Option<bool>) -> Result<typhive_core::git::Claims> {
     let g = git_net(&state, &root_path);
-    blocking(move || g.claims_set(&path, claim, &author)).await
+    blocking(move || g.claims_set_with(&path, claim, &author, keep_others.unwrap_or(false))).await
 }
 
 #[tauri::command]
