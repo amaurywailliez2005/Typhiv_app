@@ -144,3 +144,17 @@ export function fixQuestion(failed: FailedEdit[], tr: Tr = fill): string {
     tr("Relis le contenu actuel de ces fichiers et refais seulement ces modifications, en recopiant exactement un passage qui existe une seule fois. N'invente pas de texte."),
   ].join("\n");
 }
+
+/**
+ * Où montrer une modification dans le texte actuel du fichier : le nouveau passage si elle a été acceptée,
+ * sinon l'ancien. Si ce passage n'est plus là (ou s'y trouve plusieurs fois), son autre version ; sinon null.
+ */
+export function showAt(text: string, e: AiEdit, accepted: boolean): number | null {
+  const tries = accepted ? [e.replace, e.search] : [e.search, e.replace];
+  for (const s of tries) {
+    if (!s.trim()) continue;
+    const r = locate(text, s);
+    if (typeof r !== "string") return r.from;
+  }
+  return null;
+}

@@ -5,7 +5,7 @@ import { currentLang } from "../i18n";
 import { addMsg, aiConfig, deleteChat, dropLastError, loadChats, newChat, renameChat, saveChats, setEditState, splitCode, toSend, withProjectProvider, type AiChats, type AiMsg } from "../lib/ai";
 import { addReviews, decide, hasReview, parseKey, reviewKey, setDecider, type Review } from "../lib/ai-review";
 import { t } from "../i18n";
-import { applyEdit, editLines, fixQuestion, matchPath, parseEdits, placeEdit, usefulText, type AiEdit, type EditState, type FailedEdit } from "../lib/ai-edits";
+import { applyEdit, editLines, fixQuestion, matchPath, parseEdits, placeEdit, showAt, usefulText, type AiEdit, type EditState, type FailedEdit } from "../lib/ai-edits";
 import { editors } from "../lib/bridge";
 import { renderMarkdown } from "../lib/markdown";
 import { askConfirm, askText, getProject, type Project, toast, updateProject, useStore } from "../store";
@@ -66,6 +66,30 @@ async function reveal(root: string, file: string, key: string) {
   for (let i = 0; i < 10; i++) {
     await new Promise((r) => setTimeout(r, 60));
     if (getProject(root)?.active === file && editors[root]?.aiReveal(key)) return;
+  }
+}
+
+/**
+ * Clic sur une modification dans le panneau : ouvre son fichier à l'endroit voulu. En attente de relecture : on la montre
+ * dans le code (rouge / vert) ; déjà décidée : le curseur va au passage (nouveau si acceptée, ancien sinon).
+ */
+async function showEdit(root: string, e: AiEdit, key: string, state: EditState) {
+  if (!getProject(root)?.tree.some((x) => x.path === e.file && !x.is_dir)) {
+    toast("info", t("Le fichier « {file} » n'existe pas (encore) dans le projet.", { file: e.file }));
+    return;
+  }
+  if (state === "todo" && hasReview(root, key)) { await reveal(root, e.file, key); return; }
+  await openFile(root, e.file);
+  for (let i = 0; i < 10; i++) {
+    const h = editors[root];
+    if (getProject(root)?.active === e.file && h && h.getText() === getProject(root)?.buffers[e.file]) {
+      const at = showAt(h.getText(), e, state === "ok");
+      if (at !== null) h.goToOffset(at);
+      else if (state === "missing" || state === "ambiguous") toast("info", "Le passage cité par l'IA n'est pas dans ce fichier : il est ouvert, mais sans endroit précis à montrer.");
+      h.focus();
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 60));
   }
 }
 
@@ -435,7 +459,8 @@ function EditsCard({ edits, states, root, chatId, index, onFix }: { edits: AiEdi
       {edits.map((e, i) => (
         <div key={i} className={cx("border-b border-line last:border-b-0", st(i) === "no" && "opacity-50")}>
           <div className="flex items-center gap-1 px-2 pt-1 text-[11px]">
-            <span className="min-w-0 flex-1 truncate font-mono text-dim" data-no-i18n>{e.file}{!e.search && " (+)"}</span>
+            <button className="min-w-0 flex-1 truncate text-left font-mono text-dim hover:text-acc hover:underline" title="Ouvrir le fichier à l'endroit de cette modification"
+              onClick={() => void showEdit(root, e, key(i), st(i))}><span data-no-i18n>{e.file}{!e.search && " (+)"}</span></button>
             {st(i) === "todo" ? <>
               {hasReview(root, key(i)) && <button className="rounded px-1.5 py-0.5 text-acc hover:bg-raise" title="Montrer cette modification dans le code" onClick={() => void reveal(root, e.file, key(i))}>Voir</button>}
               <button className="rounded bg-acc px-1.5 py-0.5 text-[var(--on-acc)] disabled:opacity-50" disabled={working} onClick={() => void accept([i])}>Accepter</button>
@@ -446,7 +471,8 @@ function EditsCard({ edits, states, root, chatId, index, onFix }: { edits: AiEdi
           {st(i) === "todo" && e.search.trim() && !e.replace.trim() && (
             <p className="px-2 text-[11px] text-dim">Si ce passage n'est pas dans le fichier, il sera ajouté à la fin (en vert dans le code) au lieu d'être supprimé.</p>
           )}
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words px-2 py-1 text-[11px] leading-snug">
+          <pre className="max-h-48 cursor-pointer overflow-auto whitespace-pre-wrap break-words px-2 py-1 text-[11px] leading-snug hover:bg-raise/60" title="Ouvrir le fichier à l'endroit de cette modification"
+            onClick={() => { if (!window.getSelection()?.toString()) void showEdit(root, e, key(i), st(i)); }}>
             {editLines(e).map((l, k) => (
               <div key={k} className={l.kind === "del" ? "bg-bad/15 line-through decoration-bad/60" : l.kind === "add" ? "bg-ok/15" : "text-dim"}>{l.kind === "del" ? "− " : l.kind === "add" ? "+ " : "  "}{l.text || " "}</div>
             ))}

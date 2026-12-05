@@ -141,3 +141,18 @@ describe("demander à l'IA de corriger ses modifications ratées", () => {
     expect(q.split("\n")[0]).toBe("[Ces modifications n'ont pas pu être appliquées :]");
   });
 });
+
+import { showAt } from "./ai-edits";
+describe("ouvrir le fichier à l'endroit d'une modification", () => {
+  const text = "= Titre\n\nAncien paragraphe.\n\n== Fin\n";
+  it("en attente : l'ancien passage ; acceptée : le nouveau", () => {
+    expect(showAt(text, { file: "a.typ", search: "Ancien paragraphe.", replace: "Nouveau." }, false)).toBe(9);
+    const after = text.replace("Ancien paragraphe.", "Nouveau.");
+    expect(showAt(after, { file: "a.typ", search: "Ancien paragraphe.", replace: "Nouveau." }, true)).toBe(9);
+  });
+  it("se rabat sur l'autre version, puis sur rien", () => {
+    expect(showAt(text, { file: "a.typ", search: "Ancien paragraphe.", replace: "Nouveau." }, true)).toBe(9);
+    expect(showAt(text, { file: "a.typ", search: "== Performance Model", replace: "== Modèle" }, false)).toBeNull();
+    expect(showAt(text, { file: "a.typ", search: "", replace: "" }, false)).toBeNull();
+  });
+});

@@ -1614,4 +1614,7 @@ export const EN: Record<string, string> = {
   "↻ Demander à l'IA de refaire cette modification": "↻ Ask the AI to redo this change",
   "↻ Demander à l'IA de refaire ces {n} modifications": "↻ Ask the AI to redo these {n} changes",
   "Renvoie à l'IA la liste des modifications ratées, avec le contenu actuel des fichiers, pour qu'elle les refasse": "Sends the AI the list of failed changes, with the current content of the files, so it can redo them",
+  "Le fichier « {file} » n'existe pas (encore) dans le projet.": "The file “{file}” does not exist in the project (yet).",
+  "Le passage cité par l'IA n'est pas dans ce fichier : il est ouvert, mais sans endroit précis à montrer.": "The passage quoted by the AI is not in this file: it is open, but there is no exact place to show.",
+  "Ouvrir le fichier à l'endroit de cette modification": "Open the file where this change is",
 };
