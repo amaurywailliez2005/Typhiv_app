@@ -4,7 +4,7 @@ import { ensurePage, followJump, setNear } from "../actions";
 import { previews } from "../lib/bridge";
 import { useStore, type Project } from "../store";
 import { cx } from "./ui";
-import { keepUnder, scalePreviewZoom } from "../lib/zoom";
+import { keepUnder, scalePreviewZoom, zoomKey } from "../lib/zoom";
 import { attachPinch } from "../lib/pinch";
 
 /** Demande le dessin de la page quand elle approche de l'écran, et signale quand elle s'en éloigne (pour libérer la mémoire). */
@@ -69,7 +69,7 @@ export function Preview({ root, project }: { root: string; project: Project }) {
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    return attachPinch(el, (f, cx0, cy0) => {
+    const zoomAround = (f: number, cx0: number, cy0: number) => {
       const z = zoomRef.current, next = scalePreviewZoom(z, f);
       if (next === z) return;
       const r = el.getBoundingClientRect();
@@ -77,7 +77,29 @@ export function Preview({ root, project }: { root: string; project: Project }) {
       anchor.current = { x: cx0 - r.left, y: cy0 - r.top, k: (prev?.k ?? 1) * (next / z) };
       zoomRef.current = next;
       setZoom(next);
-    }, (m) => void api.logEvent("INFO", `aperçu — ${m}`));
+    };
+    const detach = attachPinch(el, zoomAround, (m) => void api.logEvent("INFO", `aperçu — ${m}`));
+    // Clavier : Ctrl + « + » / « - » / 0 agit sur l'aperçu quand la souris est dessus (avant l'éditeur, même s'il a le curseur).
+    let mouse: { x: number; y: number } | null = null;
+    const onMove = (e: PointerEvent) => { mouse = { x: e.clientX, y: e.clientY }; };
+    const onLeave = () => { mouse = null; };
+    const onKey = (e: KeyboardEvent) => {
+      const k = mouse && zoomKey(e);
+      if (!k || !mouse || useStore.getState().modal) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (k === "reset") { zoomRef.current = 100; setZoom(100); return; }
+      zoomAround(k === "in" ? 1.1 : 1 / 1.1, mouse.x, mouse.y);
+    };
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      detach();
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, []);
   useLayoutEffect(() => {
     const el = box.current, a = anchor.current;
@@ -147,7 +169,7 @@ export function Preview({ root, project }: { root: string; project: Project }) {
         <span className="text-dim">Aperçu · {pages.length} page{pages.length > 1 ? "s" : ""} · clic = aller au code</span>
         <span className="flex items-center gap-2">
           <button className="text-dim hover:text-fg" onClick={() => setZoom(Math.max(40, Math.round(zoom) - 10))} aria-label="Dézoomer">−</button>
-          <button className="w-10 text-center text-[11px] text-dim hover:text-fg" onClick={() => setZoom(100)} title="Ajuster à la largeur (Ctrl + molette ou deux doigts pour zoomer)">{Math.round(zoom)}%</button>
+          <button className="w-10 text-center text-[11px] text-dim hover:text-fg" onClick={() => setZoom(100)} title="Ajuster à la largeur. Pour zoomer : souris sur l'aperçu puis Ctrl + « + » / Ctrl + « - » (Ctrl + 0 : taille normale), ou Ctrl + molette">{Math.round(zoom)}%</button>
           <button className="text-dim hover:text-fg" onClick={() => setZoom(Math.min(250, Math.round(zoom) + 10))} aria-label="Zoomer">+</button>
           <span className={cx(errors.length ? "text-bad" : busy ? "text-warn" : "text-ok")}>
             {errors.length ? `✕ ${errors.length} erreur${errors.length > 1 ? "s" : ""}` : busy ? "Compilation…" : done ? `✓ ${project.compile.ms} ms` : ""}

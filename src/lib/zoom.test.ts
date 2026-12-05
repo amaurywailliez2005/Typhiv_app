@@ -64,3 +64,24 @@ describe("zoom à deux doigts et Ctrl + molette", () => {
     expect(codeSizeOf(15)).toBe(15);
   });
 });
+
+import { zoomKey } from "./zoom";
+describe("raccourcis clavier du zoom", () => {
+  const k = (key: string, code = "", extra: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) =>
+    zoomKey({ key, code, ctrlKey: true, metaKey: false, altKey: false, ...extra });
+  it("Ctrl + / - / 0, pavé numérique et AZERTY compris", () => {
+    expect(k("+", "Equal")).toBe("in");
+    expect(k("=", "Equal")).toBe("in");
+    expect(k("+", "NumpadAdd")).toBe("in");
+    expect(k("-", "Digit6")).toBe("out"); // AZERTY : le - est sur la touche 6
+    expect(k("-", "NumpadSubtract")).toBe("out");
+    expect(k("à", "Digit0")).toBe("reset"); // AZERTY : Ctrl + 0 donne « à »
+    expect(k("0", "Numpad0")).toBe("reset");
+    expect(k("+", "Equal", { ctrlKey: false, metaKey: true })).toBe("in"); // Mac
+  });
+  it("sans Ctrl, avec Alt ou autre touche : rien", () => {
+    expect(k("+", "Equal", { ctrlKey: false })).toBeNull();
+    expect(k("+", "Equal", { altKey: true })).toBeNull();
+    expect(k("s", "KeyS")).toBeNull();
+  });
+});

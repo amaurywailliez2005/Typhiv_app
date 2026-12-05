@@ -57,3 +57,15 @@ export const scalePreviewZoom = (zoom: number, f: number) =>
 /** Taille du code multipliée par `f` (geste), gardée entre 9 et 32 px. */
 export const scaleCodeSize = (size: number, f: number) =>
   Math.min(CODE_SIZE_MAX, Math.max(CODE_SIZE_MIN, size * (Number.isFinite(f) && f > 0 ? f : 1)));
+
+/**
+ * Raccourci clavier de zoom : Ctrl + « + » (ou « = »), Ctrl + « - », Ctrl + 0 (aussi pavé numérique et clavier AZERTY,
+ * où le 0 de la rangée du haut donne « à »). Renvoie null pour toute autre touche.
+ */
+export function zoomKey(e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }): "in" | "out" | "reset" | null {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") return "in";
+  if (e.key === "-" || e.code === "NumpadSubtract") return "out";
+  if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") return "reset";
+  return null;
+}

@@ -19,7 +19,7 @@ import { insideMath } from "../lib/symbols";
 import { refCompletions, typstCompletions } from "../lib/completions";
 import { editors, refsCache } from "../lib/bridge";
 import { findByPrefix, followCursor, followJump, pasteImageFromClipboard, setBuffer, setPref } from "../actions";
-import { CODE_SIZE, codeSizeOf, scaleCodeSize } from "../lib/zoom";
+import { CODE_SIZE, codeSizeOf, scaleCodeSize, zoomKey } from "../lib/zoom";
 import { attachPinch } from "../lib/pinch";
 import { fnTip, projectFns, wordAt } from "../lib/fn-hover";
 import { api } from "../api";
@@ -110,6 +110,16 @@ export function Editor({ root, path }: { root: string; path: string }) {
         if (f) useStore.setState({ spellMenu: { root, path: current.current, from, to, word, lang: f.lang, x, y, grammar: f.grammar } });
       },
     }),
+    // Ctrl + « + » / « - » agrandit / réduit le code, Ctrl + 0 remet la taille normale (claviers AZERTY compris).
+    EditorView.domEventHandlers({
+      keydown: (e) => {
+        const k = zoomKey(e);
+        if (!k) return false;
+        e.preventDefault();
+        resize((s) => (k === "reset" ? CODE_SIZE : scaleCodeSize(s, k === "in" ? 1.1 : 1 / 1.1)));
+        return true;
+      },
+    }),
     lintGutter(), search({ top: true }),
     EditorView.lineWrapping, EditorState.tabSize.of(2), typstLanguage, typstHighlight,
     autocompletion({
@@ -126,11 +136,6 @@ export function Editor({ root, path }: { root: string; path: string }) {
           return h ? h.expandPrefix((w) => findByPrefix(root, w)?.body ?? null) : false;
         },
       },
-      { key: "Mod-0", run: () => { resize(() => CODE_SIZE); return true; } },
-      // Plan B sans geste : Ctrl + « + » / Ctrl + « - » agrandit / réduit le code.
-      { key: "Mod-=", run: () => { resize((s) => scaleCodeSize(s, 1.1)); return true; } },
-      { key: "Mod-+", run: () => { resize((s) => scaleCodeSize(s, 1.1)); return true; } },
-      { key: "Mod--", run: () => { resize((s) => scaleCodeSize(s, 1 / 1.1)); return true; } },
       ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, ...lintKeymap, indentWithTab,
     ]),
     hoverTooltip(async (view, pos) => {

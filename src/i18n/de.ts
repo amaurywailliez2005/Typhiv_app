@@ -1558,7 +1558,7 @@ export const DE: Record<string, string> = {
   "Montrer cette modification dans le code": "Diese Änderung im Code zeigen",
   "Voulez-vous vraiment quitter le dossier « {name} » ?": "Möchten Sie den Ordner „{name}“ wirklich verlassen?",
   "Quitter": "Verlassen",
-  "Ajuster à la largeur (Ctrl + molette ou deux doigts pour zoomer)": "An Breite anpassen (Strg + Mausrad oder zwei Finger zum Zoomen)",
+  "Ajuster à la largeur. Pour zoomer : souris sur l'aperçu puis Ctrl + « + » / Ctrl + « - » (Ctrl + 0 : taille normale), ou Ctrl + molette": "An Breite anpassen. Zum Zoomen: Maus über die Vorschau, dann Strg + „+“ / Strg + „-“ (Strg + 0: normale Größe) oder Strg + Mausrad",
   "⇣ Suivre": "⇣ Folgen",
   "L'aperçu suit le curseur du code (cliquer pour arrêter)": "Die Vorschau folgt dem Cursor im Code (klicken zum Beenden)",
   "L'aperçu ne suit pas le curseur (cliquer pour le suivre)": "Die Vorschau folgt dem Cursor nicht (klicken, um ihm zu folgen)",
