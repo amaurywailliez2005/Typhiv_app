@@ -1605,4 +1605,13 @@ export const DE: Record<string, string> = {
   "Définie dans {file}, ligne {line} (Ctrl+clic pour y aller)": "Definiert in {file}, Zeile {line} (Strg+Klick, um hinzugehen)",
   "Activé : l'aperçu suit ce que vous écrivez. Cliquer pour le laisser fixe.": "Ein: Die Vorschau folgt dem, was Sie schreiben. Klicken, um sie festzuhalten.",
   "Cliquer : l'aperçu va à l'endroit du curseur (ou de la sélection) puis suit ce que vous écrivez. Ctrl+J : y aller une seule fois.": "Klicken: Die Vorschau springt zum Cursor (oder zur Auswahl) und folgt dann Ihrem Schreiben. Strg+J: einmal hinspringen.",
+  "Ces modifications n'ont pas pu être appliquées :": "Diese Änderungen konnten nicht angewendet werden:",
+  "{file} : le passage « {quote} » n'existe pas dans ce fichier.": "{file}: Die Stelle „{quote}“ gibt es in dieser Datei nicht.",
+  "{file} : le passage « {quote} » se trouve plusieurs fois dans ce fichier.": "{file}: Die Stelle „{quote}“ kommt in dieser Datei mehrmals vor.",
+  "Relis le contenu actuel de ces fichiers et refais seulement ces modifications, en recopiant exactement un passage qui existe une seule fois. N'invente pas de texte.": "Lies den aktuellen Inhalt dieser Dateien erneut und mache nur diese Änderungen neu, indem du genau eine Stelle abschreibst, die nur einmal vorkommt. Erfinde keinen Text.",
+  "L'IA a cité un passage qui n'est pas dans ce fichier (elle s'est trompée, ou le fichier a changé) : rien n'a été modifié.": "Die KI hat eine Stelle zitiert, die nicht in dieser Datei steht (sie hat sich geirrt oder die Datei hat sich geändert): Nichts wurde geändert.",
+  "Le passage cité par l'IA se trouve plusieurs fois dans ce fichier : rien n'a été modifié.": "Die von der KI zitierte Stelle kommt in dieser Datei mehrmals vor: Nichts wurde geändert.",
+  "↻ Demander à l'IA de refaire cette modification": "↻ Die KI bitten, diese Änderung neu zu machen",
+  "↻ Demander à l'IA de refaire ces {n} modifications": "↻ Die KI bitten, diese {n} Änderungen neu zu machen",
+  "Renvoie à l'IA la liste des modifications ratées, avec le contenu actuel des fichiers, pour qu'elle les refasse": "Schickt der KI die Liste der fehlgeschlagenen Änderungen mit dem aktuellen Inhalt der Dateien, damit sie sie neu macht",
 };

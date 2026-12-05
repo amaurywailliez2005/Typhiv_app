@@ -119,3 +119,28 @@ export function editLines(e: AiEdit): { kind: "del" | "add" | "same"; text: stri
   if (ea < a.length) out.push({ kind: "same", text: a[ea]! });
   return out;
 }
+
+/** Une modification qui n'a pas pu être placée (passage absent ou présent plusieurs fois). */
+export interface FailedEdit { file: string; search: string; state: "missing" | "ambiguous" }
+
+type Tr = (s: string, vars?: Record<string, string>) => string;
+const fill: Tr = (s, vars = {}) => s.replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m);
+
+/**
+ * Question renvoyée à l'IA pour qu'elle refasse ses modifications ratées (comme un agent qui se corrige).
+ * L'IA reçoit de nouveau le contenu ACTUEL des fichiers avec la question : elle peut recopier le bon passage.
+ */
+export function fixQuestion(failed: FailedEdit[], tr: Tr = fill): string {
+  const lines = failed.map((f) => {
+    const first = f.search.split("\n").map((l) => l.trim()).find((l) => l) ?? "";
+    const quote = first.length > 80 ? first.slice(0, 79) + "…" : first;
+    return "- " + tr(f.state === "missing"
+      ? "{file} : le passage « {quote} » n'existe pas dans ce fichier."
+      : "{file} : le passage « {quote} » se trouve plusieurs fois dans ce fichier.", { file: f.file, quote });
+  });
+  return [
+    tr("Ces modifications n'ont pas pu être appliquées :"),
+    ...lines,
+    tr("Relis le contenu actuel de ces fichiers et refais seulement ces modifications, en recopiant exactement un passage qui existe une seule fois. N'invente pas de texte."),
+  ].join("\n");
+}

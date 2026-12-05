@@ -607,6 +607,12 @@ Le chemin est celui d'un fichier de la liste du projet, recopié exactement (ave
 Pour ajouter du texte, recopie la ligne juste avant l'endroit voulu dans la première partie, et répète-la suivie de l'ajout dans la seconde. \
 Pour créer un fichier, laisse la première partie vide. L'utilisateur accepte ou refuse chaque bloc : explique en une phrase ce que fait chacun. \
 Pour une simple question, réponds sans bloc de modification.\n\
+Règles pour les blocs :\n\
+- La première partie doit être copiée caractère pour caractère depuis le contenu du fichier joint plus bas. N'invente JAMAIS un passage : \
+s'il n'est pas dans le contenu joint, il n'existe pas. Si le fichier n'est pas joint, dis-le au lieu de deviner.\n\
+- Si la demande touche plusieurs passages ou plusieurs fichiers (par exemple « traduis tout le projet »), donne TOUS les blocs \
+dans cette même réponse : un bloc par passage, pour chaque fichier concerné, sans t'arrêter après le premier et sans demander \
+la permission de continuer. Préfère des passages courts (un titre, un paragraphe) à un fichier entier.\n\
 \n\
 Exemple : ajouter une figure après le titre « == Résultats » du fichier chapitres/03-resultats.typ :\n\
 <<<<<<< chapitres/03-resultats.typ\n\

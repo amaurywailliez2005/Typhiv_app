@@ -269,6 +269,17 @@ fn system_prompt_follows_the_language_and_marks_project_as_data() {
 }
 
 #[test]
+fn system_prompt_forbids_invented_passages_and_asks_for_all_files_at_once() {
+    let s = system_prompt("fr", "", "");
+    assert!(s.contains("N'invente JAMAIS un passage"));
+    assert!(s.contains("donne TOUS les blocs"));
+    assert!(s.contains("pour chaque fichier concerné"));
+    // Les deux règles restent avant le contenu du projet (qui n'est que des données).
+    let with = system_prompt("fr", "", "===== a.typ =====\nx");
+    assert!(with.find("N'invente JAMAIS").unwrap() < with.find("===== a.typ").unwrap());
+}
+
+#[test]
 fn fallback_key_file_is_private_and_names_are_checked() {
     let d = tempfile::tempdir().unwrap();
     assert!(load_key_file(d.path(), "gemini").is_none());

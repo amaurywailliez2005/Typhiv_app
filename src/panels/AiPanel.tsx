@@ -5,7 +5,7 @@ import { currentLang } from "../i18n";
 import { addMsg, aiConfig, deleteChat, dropLastError, loadChats, newChat, renameChat, saveChats, setEditState, splitCode, toSend, withProjectProvider, type AiChats, type AiMsg } from "../lib/ai";
 import { addReviews, decide, hasReview, parseKey, reviewKey, setDecider, type Review } from "../lib/ai-review";
 import { t } from "../i18n";
-import { applyEdit, editLines, matchPath, parseEdits, usefulText, type AiEdit, type EditState } from "../lib/ai-edits";
+import { applyEdit, editLines, fixQuestion, matchPath, parseEdits, placeEdit, usefulText, type AiEdit, type EditState, type FailedEdit } from "../lib/ai-edits";
 import { editors } from "../lib/bridge";
 import { renderMarkdown } from "../lib/markdown";
 import { askConfirm, askText, getProject, type Project, toast, updateProject, useStore } from "../store";
@@ -120,6 +120,26 @@ function addReply(root: string, chatId: string, reply: AiMsg) {
   const index = chat.msgs.length - 1;
   const file = reviewMessage(root, chatId, index, reply);
   if (file) void reveal(root, file, reviewKey(chatId, index, editsOf(root, reply.content).edits.findIndex((e) => e.file === file)));
+  void precheck(root, chatId, index, reply);
+}
+
+/**
+ * Vérifie tout de suite, dans chaque fichier visé (ouvert ou non), que le passage cité par l'IA existe bien une seule fois.
+ * Sinon la modification est marquée « introuvable » sans attendre qu'on l'accepte : on peut demander à l'IA de la refaire.
+ */
+async function precheck(root: string, chatId: string, index: number, m: AiMsg) {
+  if (m.role !== "assistant" || m.error) return;
+  const edits = editsOf(root, m.content).edits;
+  for (const [i, e] of edits.entries()) {
+    const p = getProject(root);
+    if (!p || (m.edits?.[i] ?? "todo") !== "todo" || !p.tree.some((x) => x.path === e.file && !x.is_dir)) continue;
+    let text = p.buffers[e.file];
+    if (text === undefined) {
+      try { text = await api.readText(root, e.file); } catch { continue; }
+    }
+    const r = placeEdit(text, e);
+    if (typeof r === "string") decide(root, reviewKey(chatId, index, i), r);
+  }
 }
 
 /** Applique une modification acceptée. Elle passe par l'éditeur : Ctrl+Z l'annule. */
@@ -308,7 +328,8 @@ function AiChatView({ project }: { project: Project }) {
         )}
         {chat?.msgs.map((m, i) => (
           <Bubble key={i} m={m} root={root} chatId={chat.id} index={i}
-            onRetry={i === chat.msgs.length - 1 && m.error && !busy ? () => { update(dropLastError(loadChats(root), chat.id)); void ask(root, chat.id, null, scope); } : undefined} />
+            onRetry={i === chat.msgs.length - 1 && m.error && !busy ? () => { update(dropLastError(loadChats(root), chat.id)); void ask(root, chat.id, null, scope); } : undefined}
+            onFix={i === chat.msgs.length - 1 && !busy && canSend && !web ? (failed) => void ask(root, chat.id, fixQuestion(failed, t), scope) : undefined} />
         ))}
         {busy && <p className="text-[12px] text-dim">L'IA réfléchit… (cela peut prendre une minute)</p>}
         {errors > 0 && !busy && <button className="w-full rounded border border-bad/50 px-2 py-1 text-left text-[12px] text-bad hover:bg-raise" onClick={fixErrors}
@@ -351,7 +372,7 @@ function AiChatView({ project }: { project: Project }) {
   );
 }
 
-function Bubble({ m, root, chatId, index, onRetry }: { m: AiMsg; root: string; chatId: string; index: number; onRetry?: () => void }) {
+function Bubble({ m, root, chatId, index, onRetry, onFix }: { m: AiMsg; root: string; chatId: string; index: number; onRetry?: () => void; onFix?: (failed: FailedEdit[]) => void }) {
   const parsed = useMemo(() => (m.role === "assistant" && !m.error ? editsOf(root, m.content) : null), [m, root]);
   if (m.role === "user") {
     return <div className="ml-6 whitespace-pre-wrap break-words rounded bg-raise px-2 py-1.5 text-[12px] [overflow-wrap:anywhere]" data-no-i18n>{m.content}</div>;
@@ -372,7 +393,7 @@ function Bubble({ m, root, chatId, index, onRetry }: { m: AiMsg; root: string; c
         ? <div key={i} className="md ai-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(p.text) }}
             onClick={(e) => { const a = (e.target as HTMLElement).closest("a[data-ext]"); if (a) { e.preventDefault(); void openExternal(a.getAttribute("href")!); } }} />
         : <CodeBlock key={i} code={p.code} root={root} />)}
-      {parsed!.edits.length > 0 && <EditsCard edits={parsed!.edits} states={m.edits} root={root} chatId={chatId} index={index} />}
+      {parsed!.edits.length > 0 && <EditsCard edits={parsed!.edits} states={m.edits} root={root} chatId={chatId} index={index} onFix={onFix} />}
     </div>
   );
 }
@@ -380,12 +401,12 @@ function Bubble({ m, root, chatId, index, onRetry }: { m: AiMsg; root: string; c
 const STATE_LABEL: Record<Exclude<EditState, "todo">, string> = {
   ok: "✓ Acceptée",
   no: "Refusée",
-  missing: "Passage introuvable (le fichier a changé ?) : rien n'a été modifié. Insérez ou copiez le nouveau texte à la main.",
-  ambiguous: "Passage présent plusieurs fois : rien n'a été modifié. Insérez ou copiez le nouveau texte à la main.",
+  missing: "L'IA a cité un passage qui n'est pas dans ce fichier (elle s'est trompée, ou le fichier a changé) : rien n'a été modifié.",
+  ambiguous: "Le passage cité par l'IA se trouve plusieurs fois dans ce fichier : rien n'a été modifié.",
 };
 
 /** Modifications proposées : Accepter / Refuser une par une, ou tout d'un coup. */
-function EditsCard({ edits, states, root, chatId, index }: { edits: AiEdit[]; states?: EditState[]; root: string; chatId: string; index: number }) {
+function EditsCard({ edits, states, root, chatId, index, onFix }: { edits: AiEdit[]; states?: EditState[]; root: string; chatId: string; index: number; onFix?: (failed: FailedEdit[]) => void }) {
   const [working, setWorking] = useState(false);
   const st = (i: number): EditState => states?.[i] ?? "todo";
   const todo = edits.map((_, i) => i).filter((i) => st(i) === "todo");
@@ -401,6 +422,7 @@ function EditsCard({ edits, states, root, chatId, index }: { edits: AiEdit[]; st
     }
     setWorking(false);
   };
+  const failed: FailedEdit[] = edits.flatMap((e, i) => { const s = st(i); return s === "missing" || s === "ambiguous" ? [{ file: e.file, search: e.search, state: s }] : []; });
   return (
     <div className="rounded border border-acc/50">
       <div className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1">
@@ -432,6 +454,13 @@ function EditsCard({ edits, states, root, chatId, index }: { edits: AiEdit[]; st
           {(st(i) === "missing" || st(i) === "ambiguous") && <div className="flex gap-1 px-2 pb-1"><InsertBtn root={root} text={usefulText(e)} /><CopyBtn text={usefulText(e)} /></div>}
         </div>
       ))}
+      {failed.length > 0 && onFix && (
+        <button className="w-full border-t border-line px-2 py-1 text-left text-[11px] text-acc hover:bg-raise"
+          onClick={() => onFix(failed)}
+          title="Renvoie à l'IA la liste des modifications ratées, avec le contenu actuel des fichiers, pour qu'elle les refasse">
+          {failed.length === 1 ? "↻ Demander à l'IA de refaire cette modification" : t("↻ Demander à l'IA de refaire ces {n} modifications", { n: String(failed.length) })}
+        </button>
+      )}
     </div>
   );
 }

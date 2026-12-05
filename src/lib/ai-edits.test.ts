@@ -120,3 +120,24 @@ describe("réponses imparfaites de l'IA", () => {
     expect(usefulText({ file: "a", search: "seul texte", replace: "" })).toBe("seul texte");
   });
 });
+
+import { fixQuestion } from "./ai-edits";
+describe("demander à l'IA de corriger ses modifications ratées", () => {
+  it("liste chaque fichier et le début du passage en cause, puis la consigne", () => {
+    const q = fixQuestion([
+      { file: "main/03-design.typ", search: "\n  == Performance Model\nsuite", state: "missing" },
+      { file: "main/01-intro.typ", search: "#lorem(20)", state: "ambiguous" },
+    ]);
+    const l = q.split("\n");
+    expect(l[0]).toBe("Ces modifications n'ont pas pu être appliquées :");
+    expect(l[1]).toBe("- main/03-design.typ : le passage « == Performance Model » n'existe pas dans ce fichier.");
+    expect(l[2]).toBe("- main/01-intro.typ : le passage « #lorem(20) » se trouve plusieurs fois dans ce fichier.");
+    expect(l[3]).toContain("N'invente pas de texte");
+  });
+  it("coupe les passages trop longs et passe chaque phrase au traducteur", () => {
+    const q = fixQuestion([{ file: "a.typ", search: "x".repeat(200), state: "missing" }], (s, v) => `[${s}]${v ? JSON.stringify(v) : ""}`);
+    expect(q).toContain("…");
+    expect(q).toContain('"file":"a.typ"');
+    expect(q.split("\n")[0]).toBe("[Ces modifications n'ont pas pu être appliquées :]");
+  });
+});

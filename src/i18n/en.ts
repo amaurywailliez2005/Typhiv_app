@@ -1605,4 +1605,13 @@ export const EN: Record<string, string> = {
   "Définie dans {file}, ligne {line} (Ctrl+clic pour y aller)": "Defined in {file}, line {line} (Ctrl+click to go there)",
   "Activé : l'aperçu suit ce que vous écrivez. Cliquer pour le laisser fixe.": "On: the preview follows what you write. Click to keep it still.",
   "Cliquer : l'aperçu va à l'endroit du curseur (ou de la sélection) puis suit ce que vous écrivez. Ctrl+J : y aller une seule fois.": "Click: the preview goes to the cursor (or the selection) and then follows what you write. Ctrl+J: go there once.",
+  "Ces modifications n'ont pas pu être appliquées :": "These changes could not be applied:",
+  "{file} : le passage « {quote} » n'existe pas dans ce fichier.": "{file}: the passage “{quote}” does not exist in this file.",
+  "{file} : le passage « {quote} » se trouve plusieurs fois dans ce fichier.": "{file}: the passage “{quote}” appears several times in this file.",
+  "Relis le contenu actuel de ces fichiers et refais seulement ces modifications, en recopiant exactement un passage qui existe une seule fois. N'invente pas de texte.": "Read the current content of these files again and redo only these changes, copying exactly a passage that appears only once. Do not invent text.",
+  "L'IA a cité un passage qui n'est pas dans ce fichier (elle s'est trompée, ou le fichier a changé) : rien n'a été modifié.": "The AI quoted a passage that is not in this file (it made a mistake, or the file changed): nothing was changed.",
+  "Le passage cité par l'IA se trouve plusieurs fois dans ce fichier : rien n'a été modifié.": "The passage quoted by the AI appears several times in this file: nothing was changed.",
+  "↻ Demander à l'IA de refaire cette modification": "↻ Ask the AI to redo this change",
+  "↻ Demander à l'IA de refaire ces {n} modifications": "↻ Ask the AI to redo these {n} changes",
+  "Renvoie à l'IA la liste des modifications ratées, avec le contenu actuel des fichiers, pour qu'elle les refasse": "Sends the AI the list of failed changes, with the current content of the files, so it can redo them",
 };
