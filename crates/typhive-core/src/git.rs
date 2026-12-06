@@ -347,42 +347,7 @@ impl Git {
             return Ok(Status::default());
         }
         let raw = self.run(&["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"])?;
-        let mut st = Status { is_repo: true, ..Default::default() };
-        let mut parts = raw.split('\0').peekable();
-        while let Some(p) = parts.next() {
-            if let Some(rest) = p.strip_prefix("# branch.head ") {
-                st.branch = rest.to_string();
-            } else if let Some(rest) = p.strip_prefix("# branch.upstream ") {
-                st.upstream = Some(rest.to_string());
-            } else if let Some(rest) = p.strip_prefix("# branch.ab ") {
-                let mut it = rest.split(' ');
-                st.ahead = it.next().and_then(|a| a.trim_start_matches('+').parse().ok()).unwrap_or(0);
-                st.behind = it.next().and_then(|a| a.trim_start_matches('-').parse().ok()).unwrap_or(0);
-            } else if p.starts_with("1 ") {
-                let f: Vec<&str> = p.splitn(9, ' ').collect();
-                if f.len() == 9 {
-                    st.files.push(file_status(f[8], f[1], false));
-                }
-            } else if p.starts_with("2 ") {
-                let f: Vec<&str> = p.splitn(10, ' ').collect();
-                let _orig = parts.next();
-                if f.len() == 10 {
-                    st.files.push(file_status(f[9], f[1], false));
-                }
-            } else if p.starts_with("u ") {
-                let f: Vec<&str> = p.splitn(11, ' ').collect();
-                if f.len() == 11 {
-                    st.files.push(file_status(f[10], f[1], true));
-                }
-            } else if let Some(path) = p.strip_prefix("? ") {
-                st.files.push(FileStatus {
-                    path: path.to_string(),
-                    index: " ".into(),
-                    worktree: "?".into(),
-                    conflicted: false,
-                });
-            }
-        }
+        let mut st = parse_status(&raw);
         st.has_remote = self.remote_url().is_some();
         st.in_merge = self.in_merge();
         st.identity_missing = self.identity().is_none();
@@ -456,47 +421,15 @@ impl Git {
             return Ok(vec![]);
         }
         let n = limit.to_string();
-        let raw = self.run(&[
-            "log",
-            "-n",
-            &n,
-            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1f%ae%x1f%b%x1e",
-        ])?;
+        let format = format!("--format={LOG_FORMAT}");
+        let raw = self.run(&["log", "-n", &n, &format])?;
         let unpushed: Option<std::collections::HashSet<String>> =
             match self.exec(&["rev-list", "@{upstream}..HEAD"], false) {
                 Ok((true, out, _)) => Some(out.lines().map(|l| l.trim().to_string()).collect()),
                 _ if self.remote_url().is_some() => None, // distant configuré mais jamais poussé
                 _ => Some(Default::default()),
             };
-        Ok(raw
-            .split('\x1e')
-            .filter(|r| !r.trim().is_empty())
-            .filter_map(|r| {
-                let f: Vec<&str> = r.trim_start_matches('\n').split('\x1f').collect();
-                if f.len() < 7 {
-                    return None;
-                }
-                let tags = f[5]
-                    .split(", ")
-                    .filter_map(|d| d.trim().strip_prefix("tag: "))
-                    .map(String::from)
-                    .collect();
-                Some(Commit {
-                    hash: f[0].into(),
-                    short: f[1].into(),
-                    subject: f[2].into(),
-                    body: f.get(7).map(|b| b.trim().to_string()).unwrap_or_default(),
-                    email: f[6].trim().to_string(),
-                    author: f[3].into(),
-                    date: f[4].into(),
-                    tags,
-                    unpushed: match &unpushed {
-                        Some(set) => set.contains(f[0]),
-                        None => true,
-                    },
-                })
-            })
-            .collect())
+        Ok(parse_log(&raw, |hash| unpushed.as_ref().is_none_or(|set| set.contains(hash))))
     }
 
     /// Versions présentes sur le dépôt distant et pas encore ici (après un `fetch`) : ce que les collaborateurs ont ajouté.
@@ -505,31 +438,13 @@ impl Git {
             return Ok(vec![]);
         }
         let n = limit.to_string();
-        let (ok, raw, _) = self.exec(&["log", "-n", &n, "--format=%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1f%ae%x1f%b%x1e", "HEAD..@{upstream}"], false)?;
+        let format = format!("--format={LOG_FORMAT}");
+        let (ok, raw, _) = self.exec(&["log", "-n", &n, &format, "HEAD..@{upstream}"], false)?;
         if !ok {
             return Ok(vec![]); // pas de branche distante suivie
         }
-        Ok(raw
-            .split('\x1e')
-            .filter(|r| !r.trim().is_empty())
-            .filter_map(|r| {
-                let f: Vec<&str> = r.trim_start_matches('\n').split('\x1f').collect();
-                if f.len() < 7 {
-                    return None;
-                }
-                Some(Commit {
-                    hash: f[0].into(),
-                    short: f[1].into(),
-                    subject: f[2].into(),
-                    body: f.get(7).map(|b| b.trim().to_string()).unwrap_or_default(),
-                    email: f[6].trim().to_string(),
-                    author: f[3].into(),
-                    date: f[4].into(),
-                    tags: vec![],
-                    unpushed: false,
-                })
-            })
-            .collect())
+        // Les étiquettes des autres ne sont pas montrées dans les notifications : seules comptent les nouvelles versions.
+        Ok(parse_log(&raw, |_| false).into_iter().map(|c| Commit { tags: vec![], ..c }).collect())
     }
 
     // ───────────── étiquettes et retour en arrière ─────────────
@@ -579,13 +494,7 @@ impl Git {
             args.push(b);
         }
         args.push("--");
-        let raw = self.run(&args)?;
-        let mut parts = raw.split('\0').filter(|s| !s.is_empty());
-        let mut out = vec![];
-        while let (Some(st), Some(path)) = (parts.next(), parts.next()) {
-            out.push(Changed { status: st.chars().take(1).collect(), path: path.to_string() });
-        }
-        Ok(out)
+        Ok(parse_name_status(&self.run(&args)?))
     }
 
     /// Taille du dossier .git, en octets.
@@ -660,30 +569,7 @@ impl Git {
         }
         let n = limit.to_string();
         let raw = self.run(&["log", "-n", &n, "--no-renames", "--name-status", "-z", "--format=%x01%an%x1f%aI%x1f%ae"])?;
-        let mut out = vec![];
-        let (mut author, mut date, mut email) = (String::new(), String::new(), String::new());
-        let mut toks = raw.split('\0').peekable();
-        while let Some(t) = toks.next() {
-            if let Some(h) = t.trim_start_matches('\n').strip_prefix('\x01') {
-                // en-tête de commit (auteur, date, e-mail) ; le premier fichier peut être collé après un saut de ligne
-                let mut it = h.split('\x1f');
-                author = it.next().unwrap_or("").to_string();
-                date = it.next().unwrap_or("").to_string();
-                let rest = it.next().unwrap_or("");
-                let (e, first) = rest.split_once('\n').unwrap_or((rest, ""));
-                email = e.trim().to_string();
-                if !first.is_empty() {
-                    if let Some(path) = toks.next() {
-                        out.push(Activity { path: path.to_string(), status: first.chars().take(1).collect(), author: author.clone(), email: email.clone(), date: date.clone() });
-                    }
-                }
-            } else if !t.trim().is_empty() {
-                if let Some(path) = toks.next() {
-                    out.push(Activity { path: path.to_string(), status: t.trim().chars().take(1).collect(), author: author.clone(), email: email.clone(), date: date.clone() });
-                }
-            }
-        }
-        Ok(out)
+        Ok(parse_file_activity(&raw))
     }
 
     /// Texte d'un fichier tel qu'il était dans un commit (pour comparer sans restaurer).
@@ -851,10 +737,20 @@ impl Git {
     }
 
     /// Fichiers binaires (images, PDF) : on garde entièrement une des deux versions.
+    /// Si la version choisie est une suppression (l'un a supprimé le fichier, l'autre l'a modifié), le fichier
+    /// est supprimé : c'est bien « cette version-là » qu'on garde.
     pub fn resolve_with_side(&self, path: &str, ours: bool) -> Result<()> {
         no_option(path)?;
-        self.run(&["checkout", if ours { "--ours" } else { "--theirs" }, "--", path])?;
-        self.run(&["add", "--", path])?;
+        // Pendant un conflit, l'index garde les versions en présence : 1 = ancêtre commun, 2 = la mienne, 3 = la leur.
+        let stage = if ours { "2" } else { "3" };
+        let staged = self.run(&["ls-files", "-u", "-z", "--", path])?;
+        let has_side = staged.split('\0').any(|e| e.split('\t').next().and_then(|meta| meta.split(' ').nth(2)) == Some(stage));
+        if has_side {
+            self.run(&["checkout", if ours { "--ours" } else { "--theirs" }, "--", path])?;
+            self.run(&["add", "--", path])?;
+        } else {
+            self.run(&["rm", "-f", "-q", "--", path])?;
+        }
         Ok(())
     }
 
@@ -878,6 +774,9 @@ impl Git {
     }
 }
 
+// ───────────── lecture des sorties de Git ─────────────
+// Fonctions pures (texte → données) : elles ne lancent pas Git, ce qui permet de les tester avec des sorties piégées.
+
 fn file_status(path: &str, xy: &str, conflicted: bool) -> FileStatus {
     let mut c = xy.chars();
     let norm = |ch: Option<char>| match ch {
@@ -885,6 +784,115 @@ fn file_status(path: &str, xy: &str, conflicted: bool) -> FileStatus {
         Some(x) => x.to_string(),
     };
     FileStatus { path: path.to_string(), index: norm(c.next()), worktree: norm(c.next()), conflicted }
+}
+
+/// Lit `git status --porcelain=v2 --branch -z`. Les champs qui demandent d'autres appels à Git (`has_remote`,
+/// `in_merge`, `identity_missing`) restent à `false` : c'est `Git::status` qui les remplit.
+pub fn parse_status(raw: &str) -> Status {
+    let mut st = Status { is_repo: true, ..Default::default() };
+    let mut parts = raw.split('\0');
+    while let Some(p) = parts.next() {
+        if let Some(rest) = p.strip_prefix("# branch.head ") {
+            st.branch = rest.to_string();
+        } else if let Some(rest) = p.strip_prefix("# branch.upstream ") {
+            st.upstream = Some(rest.to_string());
+        } else if let Some(rest) = p.strip_prefix("# branch.ab ") {
+            let mut it = rest.split(' ');
+            st.ahead = it.next().and_then(|a| a.trim_start_matches('+').parse().ok()).unwrap_or(0);
+            st.behind = it.next().and_then(|a| a.trim_start_matches('-').parse().ok()).unwrap_or(0);
+        } else if p.starts_with("1 ") {
+            // 1 XY sub mH mI mW hH hI chemin
+            let f: Vec<&str> = p.splitn(9, ' ').collect();
+            if f.len() == 9 {
+                st.files.push(file_status(f[8], f[1], false));
+            }
+        } else if p.starts_with("2 ") {
+            // 2 XY sub mH mI mW hH hI Xscore chemin \0 ancien_chemin
+            let f: Vec<&str> = p.splitn(10, ' ').collect();
+            let _orig = parts.next();
+            if f.len() == 10 {
+                st.files.push(file_status(f[9], f[1], false));
+            }
+        } else if p.starts_with("u ") {
+            // u XY sub m1 m2 m3 mW h1 h2 h3 chemin
+            let f: Vec<&str> = p.splitn(11, ' ').collect();
+            if f.len() == 11 {
+                st.files.push(file_status(f[10], f[1], true));
+            }
+        } else if let Some(path) = p.strip_prefix("? ") {
+            st.files.push(FileStatus { path: path.to_string(), index: " ".into(), worktree: "?".into(), conflicted: false });
+        }
+    }
+    st
+}
+
+/// Format de `git log` lu par [`parse_log`] : champs séparés par 0x1F, commits terminés par 0x1E.
+pub const LOG_FORMAT: &str = "%H%x1f%h%x1f%s%x1f%an%x1f%aI%x1f%D%x1f%ae%x1f%b%x1e";
+
+/// Lit la sortie de `git log --format=LOG_FORMAT`. `is_unpushed(hash)` dit si la version n'est pas encore envoyée.
+pub fn parse_log(raw: &str, is_unpushed: impl Fn(&str) -> bool) -> Vec<Commit> {
+    raw.split('\x1e')
+        .filter(|r| !r.trim().is_empty())
+        .filter_map(|r| {
+            let f: Vec<&str> = r.trim_start_matches('\n').split('\x1f').collect();
+            if f.len() < 7 {
+                return None;
+            }
+            let tags = f[5].split(", ").filter_map(|d| d.trim().strip_prefix("tag: ")).map(String::from).collect();
+            Some(Commit {
+                hash: f[0].into(),
+                short: f[1].into(),
+                subject: f[2].into(),
+                body: f.get(7).map(|b| b.trim().to_string()).unwrap_or_default(),
+                email: f[6].trim().to_string(),
+                author: f[3].into(),
+                date: f[4].into(),
+                tags,
+                unpushed: is_unpushed(f[0]),
+            })
+        })
+        .collect()
+}
+
+/// Lit `git diff --name-status -z` : suite de paires « statut \0 chemin \0 ».
+pub fn parse_name_status(raw: &str) -> Vec<Changed> {
+    let mut parts = raw.split('\0').filter(|s| !s.is_empty());
+    let mut out = vec![];
+    while let (Some(st), Some(path)) = (parts.next(), parts.next()) {
+        out.push(Changed { status: st.chars().take(1).collect(), path: path.to_string() });
+    }
+    out
+}
+
+/// Lit `git log --no-renames --name-status -z --format=%x01%an%x1f%aI%x1f%ae`.
+pub fn parse_file_activity(raw: &str) -> Vec<Activity> {
+    let mut out = vec![];
+    let (mut author, mut date, mut email) = (String::new(), String::new(), String::new());
+    let mut toks = raw.split('\0');
+    fn push(out: &mut Vec<Activity>, status: &str, path: &str, author: &str, email: &str, date: &str) {
+        out.push(Activity { path: path.to_string(), status: status.chars().take(1).collect(), author: author.into(), email: email.into(), date: date.into() });
+    }
+    while let Some(t) = toks.next() {
+        if let Some(h) = t.trim_start_matches('\n').strip_prefix('\x01') {
+            // en-tête de commit (auteur, date, e-mail) ; le premier fichier peut être collé après un saut de ligne
+            let mut it = h.split('\x1f');
+            author = it.next().unwrap_or("").to_string();
+            date = it.next().unwrap_or("").to_string();
+            let rest = it.next().unwrap_or("");
+            let (e, first) = rest.split_once('\n').unwrap_or((rest, ""));
+            email = e.trim().to_string();
+            if !first.is_empty() {
+                if let Some(path) = toks.next() {
+                    push(&mut out, first, path, &author, &email, &date);
+                }
+            }
+        } else if !t.trim().is_empty() {
+            if let Some(path) = toks.next() {
+                push(&mut out, t.trim(), path, &author, &email, &date);
+            }
+        }
+    }
+    out
 }
 
 /// Une règle de traduction : si l'un des motifs de `any` apparaît (et aucun de `not`), on affiche `friendly`.
@@ -909,7 +917,8 @@ const RULES: &[Rule] = &[
     Rule { any: &["Repository not found", "repository not found"], not: &[], friendly: "Dépôt introuvable ou accès refusé. Reconnectez-vous à GitHub avec le compte qui a accès à ce dépôt (ou demandez au propriétaire de vous inviter)." },
     Rule { any: &["SSL certificate problem", "certificate verify failed"], not: &[], friendly: "Le certificat de sécurité de GitHub n'est pas accepté : vérifiez la date de l'ordinateur ou, sur un réseau d'entreprise, demandez à votre service informatique." },
     Rule { any: &["Could not resolve host", "Failed to connect", "Connection timed out", "Operation timed out", "Connection refused", "Network is unreachable",
-        "SSL connect error", "early EOF", "unable to access", "Connection was reset", "Connection reset"], not: &["403", "401"],
+        // « unable to access … returned error: 502 » : internet marche, c'est GitHub qui est en panne (règle plus bas).
+        "SSL connect error", "early EOF", "unable to access", "Connection was reset", "Connection reset"], not: &["403", "401", "returned error: 50"],
         friendly: "Pas de connexion à GitHub : vérifiez votre accès à internet puis réessayez. Votre travail local n'est pas affecté." },
     Rule { any: &["rate limit", "secondary rate"], not: &[], friendly: "GitHub limite temporairement le nombre de requêtes : patientez quelques minutes puis réessayez." },
     Rule { any: &["Could not read from remote repository"], not: &[], friendly: "Impossible de lire le dépôt en ligne : vérifiez l'adresse du dépôt, vos droits d'accès et votre connexion à GitHub." },
@@ -1120,6 +1129,9 @@ mod tests {
             ("error: unable to create file very/long/path: Filename too long", "trop long"),
             ("remote: API rate limit exceeded for user", "limite temporairement"),
             ("fatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403", "reconnectez-vous"),
+            // GitHub en panne : ce n'est pas « pas d'internet ».
+            ("fatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 502", "problème temporaire"),
+            ("fatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 503", "problème temporaire"),
         ];
         for (raw, want) in cases {
             let e = clean_error(raw);

@@ -49,6 +49,25 @@ describe("réservation rapide", () => {
     expect(useStore.getState().toasts.at(-1)?.kind).toBe("success");
   });
 
+  it("échec d'envoi ET relecture impossible (hors ligne) : le ✋ affiché d'avance disparaît quand même", async () => {
+    setup({ "autre.typ": { who: "Sofia", since: "s", login: "sofia" } });
+    vi.spyOn(api, "claimsSet").mockRejectedValue(new Error("pas de connexion"));
+    vi.spyOn(api, "claimsLoad").mockRejectedValue(new Error("pas de connexion"));
+    await toggleClaim(ROOT, "main.typ");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(shown()["main.typ"]).toBeUndefined();
+    expect(shown()["autre.typ"]?.login).toBe("sofia"); // les réservations des autres restent affichées
+  });
+
+  it("retrait qui échoue hors ligne : ma réservation reste affichée (elle existe toujours)", async () => {
+    setup({ "main.typ": { who: "Camille", since: "s", login: "camille" } });
+    vi.spyOn(api, "claimsSet").mockRejectedValue(new Error("pas de connexion"));
+    vi.spyOn(api, "claimsLoad").mockRejectedValue(new Error("pas de connexion"));
+    await toggleClaim(ROOT, "main.typ");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(shown()["main.typ"]?.login).toBe("camille");
+  });
+
   it("échec d'envoi : le ✋ disparaît (retour à l'état réel)", async () => {
     setup({});
     vi.spyOn(api, "claimsSet").mockRejectedValue(new Error("La réservation n'a pas pu être partagée"));

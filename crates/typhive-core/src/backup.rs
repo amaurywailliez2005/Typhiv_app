@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::tools::{extract_zip, is_skipped, zip_project};
+use crate::tools::{extract_zip, is_skipped, zip_flat};
 
 pub const KEEP: usize = 20;
 /// Place maximale occupée par les sauvegardes d'un même projet : au-delà, les plus anciennes sont supprimées (deux restent toujours).
@@ -37,8 +37,13 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Empreinte rapide du contenu du projet (noms, tailles, dates) pour ne pas sauvegarder deux fois la même chose,
-/// et taille totale des fichiers concernés.
+/// Taille jusqu'à laquelle un fichier compte par son contenu dans l'empreinte.
+const SMALL_FILE: u64 = 256 * 1024;
+
+/// Empreinte du contenu du projet pour ne pas sauvegarder deux fois la même chose, et taille totale des fichiers
+/// concernés. Les petits fichiers (le texte : .typ, .bib…) comptent par leur contenu : une modification de même taille
+/// faite dans la même seconde que la sauvegarde précédente n'est pas manquée ; les gros (images, PDF) par leur taille et
+/// leur date précise, pour rester rapide.
 fn fingerprint(root: &Path) -> (u64, u64) {
     let mut h = DefaultHasher::new();
     let mut total = 0u64;
@@ -54,7 +59,10 @@ fn fingerprint(root: &Path) -> (u64, u64) {
         if let Ok(m) = e.metadata() {
             total += m.len();
             m.len().hash(&mut h);
-            m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).hash(&mut h);
+            m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).hash(&mut h);
+            if m.len() <= SMALL_FILE {
+                std::fs::read(e.path()).ok().hash(&mut h);
+            }
         }
     }
     (h.finish(), total)
@@ -138,7 +146,7 @@ pub fn create(data: &Path, root: &Path) -> Result<Option<Backup>> {
         .unwrap_or(0);
     let name = format!("{t}-s{seq:03}-{:04x}.zip", fp as u16);
     let dest = dir.join(&name);
-    zip_project(root, &dest, false)?;
+    zip_flat(root, &dest)?;
     std::fs::write(&marker, fp.to_string())?;
     prune(data, root);
     let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);

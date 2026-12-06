@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  closePane, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, pickAndOpenProject, setActive,
+  closeFolder, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, pickAndOpenProject, setActive,
   setCompileMode, setPref, setView,
 } from "../actions";
 import { currentLang, t } from "../i18n";
@@ -121,7 +121,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
                 {tplName && bannerHidden && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); setBanner(false); }}>Afficher le bandeau du modèle</button>}
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void toggleTemplateFlag(root); }}>{tplName ? "Ce projet n'est plus un modèle" : "Ce projet est un modèle…"}</button>
                 <div className="my-1 border-t border-line" />
-                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); closePane(index); }}>Fermer ce dossier</button>
+                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void closeFolder(index); }}>Fermer ce dossier</button>
               </div>
             )}
           </div>

@@ -23,10 +23,41 @@ pub(crate) fn is_skipped(rel: &Path, with_git: bool) -> bool {
 
 /// Crée une archive zip du projet (avec ou sans l'historique Git).
 pub fn zip_project(root: &Path, dest: &Path, with_git: bool) -> Result<usize> {
-    zip_with_overrides(root, dest, with_git, &Default::default())
+    zip_with_overrides(root, dest, with_git, &Default::default(), wrapper(root, with_git))
 }
 
-fn zip_with_overrides(root: &Path, dest: &Path, with_git: bool, overrides: &std::collections::HashMap<String, String>) -> Result<usize> {
+/// Pour les sauvegardes : toujours « à plat » (une restauration ne retire jamais de dossier racine).
+pub(crate) fn zip_flat(root: &Path, dest: &Path) -> Result<usize> {
+    zip_with_overrides(root, dest, false, &Default::default(), None)
+}
+
+/// À l'import, le dossier unique à la racine d'un zip est retiré (c'est ainsi que sont faits les zip téléchargés).
+/// Un projet dont tout le contenu est dans un seul dossier (« src/… ») perdrait donc ce dossier : son export est
+/// rangé dans un dossier au nom du projet, que l'import retirera. Les autres exports restent « à plat ».
+fn wrapper(root: &Path, with_git: bool) -> Option<String> {
+    let mut dirs = 0;
+    for e in std::fs::read_dir(root).ok()?.flatten() {
+        let name = e.file_name();
+        let rel = Path::new(&name);
+        if is_skipped(rel, with_git) || is_zip_junk(rel) {
+            continue;
+        }
+        if !e.file_type().ok()?.is_dir() {
+            return None;
+        }
+        dirs += 1;
+    }
+    let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.trim().is_empty() && !n.starts_with('.'));
+    (dirs == 1).then(|| name.unwrap_or_else(|| "projet".into()))
+}
+
+fn zip_with_overrides(
+    root: &Path,
+    dest: &Path,
+    with_git: bool,
+    overrides: &std::collections::HashMap<String, String>,
+    wrap: Option<String>,
+) -> Result<usize> {
     if let Some(p) = dest.parent() {
         std::fs::create_dir_all(p)?;
     }
@@ -43,6 +74,10 @@ fn zip_with_overrides(root: &Path, dest: &Path, with_git: bool, overrides: &std:
             continue;
         }
         let name = rel.to_string_lossy().replace('\\', "/");
+        let name = match &wrap {
+            Some(w) => format!("{w}/{name}"),
+            None => name,
+        };
         if e.file_type().is_dir() {
             zw.add_directory(format!("{name}/"), opts).map_err(zerr)?;
         } else if e.file_type().is_file() {
@@ -614,7 +649,7 @@ pub fn export_clean_zip(root: &Path, dest: &Path, items: &[CommentItem]) -> Resu
         let text = std::fs::read_to_string(crate::project::resolve(root, file)?)?;
         cleaned.insert(file.to_string(), strip_comments(&text, &list)?);
     }
-    zip_with_overrides(root, dest, false, &cleaned)
+    zip_with_overrides(root, dest, false, &cleaned, wrapper(root, false))
 }
 
 /// Met en forme un document Typst (indentation, espaces, retours à la ligne) avec typstyle.

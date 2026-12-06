@@ -51,6 +51,11 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
     if p.components().any(|c| matches!(c, Component::ParentDir | Component::Prefix(_) | Component::RootDir)) {
         return Err(Error::msg(format!("Chemin non autorisé : {rel}")));
     }
+    // Sous Windows, « notes.typ:secret » n'est pas un nom de fichier : c'est un « flux caché » attaché à notes.typ, invisible
+    // dans l'explorateur et ignoré par Git (le texte écrit là serait perdu de vue), et « dossier/c: » désigne un lecteur.
+    if cfg!(windows) && rel.contains(':') {
+        return Err(Error::msg(format!("Les deux-points (:) ne sont pas permis dans un nom de fichier sous Windows : {rel}")));
+    }
     Ok(root.join(p))
 }
 
@@ -150,7 +155,8 @@ pub fn save_new_bytes(root: &Path, rel: &str, bytes: &[u8]) -> Result<String> {
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(p, bytes)?;
+    // Écrit à côté puis renommé : une coupure de courant ne laisse jamais une image à moitié écrite.
+    crate::fsx::write_atomic(&p, bytes)?;
     Ok(candidate)
 }
 
@@ -213,25 +219,84 @@ fn relative_from(from_file: &str, target: &str) -> String {
 /// Remplace dans `text` toute chaîne entre guillemets qui désigne `old` (en absolu ou relatif au
 /// fichier `file`) par la forme équivalente pour `new`. Gère aussi le renommage d'un dossier.
 pub fn rewrite_references(text: &str, file: &str, old: &str, new: &str) -> String {
-    let mut out = text.to_string();
-    let forms = |target: &str| -> Vec<String> {
-        let rel = relative_from(file, target);
-        vec![format!("/{target}"), rel]
+    rewrite_after_rename(text, file, file, None, old, new)
+}
+
+/// Chemins entre guillemets d'un fichier `.typ` après le renommage de `old` en `new`. `origin` : où était ce fichier
+/// avant le renommage ; `now` : où il est maintenant (ailleurs s'il a été déplacé avec son dossier).
+///
+/// Chaque chemin est **résolu** (où pointe-t-il vraiment ?) puis réécrit sous la même forme (depuis la racine
+/// « /… », relatif, ou « ./… »). Un simple remplacement de texte se trompait sur les chemins qui remontent :
+/// « ../../images/x.png » dans un dossier déplacé devenait « ../../nouveau/../images/x.png ».
+/// Quand le fichier lui-même a bougé, ses chemins relatifs vers des fichiers existants sont recalculés depuis sa
+/// nouvelle place (`root` sert à vérifier qu'ils existent : une phrase entre guillemets n'est pas un chemin).
+fn rewrite_after_rename(text: &str, origin: &str, now: &str, root: Option<&Path>, old: &str, new: &str) -> String {
+    let (old, new) = (old.trim_matches('/'), new.trim_matches('/'));
+    let origin_dir = origin.rsplit_once('/').map(|x| x.0).unwrap_or("");
+    let moved_file = origin != now;
+    let rewrite = |lit: &str| -> Option<String> {
+        if lit.is_empty() || lit.starts_with('@') || lit.contains(['\\', ':', '\t']) || lit.trim() != lit {
+            return None;
+        }
+        let absolute = lit.starts_with('/');
+        let target = if absolute { normalize_inside(lit) } else { normalize_inside(&format!("{origin_dir}/{lit}")) }?;
+        let after = if target == old {
+            new.to_string()
+        } else if let Some(rest) = target.strip_prefix(&format!("{old}/")) {
+            format!("{new}/{rest}")
+        } else {
+            target.clone()
+        };
+        let renamed = after != target;
+        if !renamed && (absolute || !moved_file) {
+            return None;
+        }
+        if !renamed && !root.is_some_and(|r| resolve(r, &after).map(|p| p.exists()).unwrap_or(false)) {
+            return None;
+        }
+        let slash = if lit.ends_with('/') && !after.is_empty() { "/" } else { "" };
+        if absolute {
+            return Some(format!("/{after}{slash}"));
+        }
+        let r = relative_from(now, &after);
+        let dotted = lit.starts_with("./") && !r.starts_with("..");
+        Some(format!("{}{r}{slash}", if dotted { "./" } else { "" }))
     };
-    let old_forms = forms(old);
-    let new_forms = forms(new);
-    for (o, n) in old_forms.iter().zip(new_forms.iter()) {
-        out = out.replace(&format!("\"{o}\""), &format!("\"{n}\""));
-        // Fichiers dans un dossier renommé : "dossier/x.png"
-        out = out.replace(&format!("\"{o}/"), &format!("\"{n}/"));
-        // Forme explicite "./dossier/x.png" (seulement pour les chemins relatifs qui ne remontent pas)
-        if !o.starts_with('/') && !o.starts_with("..") {
-            let dotted = if n.starts_with('/') || n.starts_with("..") { n.clone() } else { format!("./{n}") };
-            out = out.replace(&format!("\"./{o}\""), &format!("\"{dotted}\""));
-            out = out.replace(&format!("\"./{o}/"), &format!("\"{dotted}/"));
+    // Chaque morceau entre deux guillemets d'une même ligne est un candidat (les morceaux ne se chevauchent pas :
+    // un guillemet isolé dans une phrase ne décale rien).
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let parts: Vec<&str> = line.split('"').collect();
+        for (k, part) in parts.iter().enumerate() {
+            if k > 0 {
+                out.push('"');
+            }
+            let inner = k > 0 && k + 1 < parts.len();
+            match inner.then(|| rewrite(part)).flatten() {
+                Some(r) => out.push_str(&r),
+                None => out.push_str(part),
+            }
         }
     }
     out
+}
+
+/// Comme `normalize`, mais `None` si le chemin sort du projet (plus de « .. » que de dossiers).
+fn normalize_inside(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = vec![];
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            x => parts.push(x),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// Renomme/déplace un fichier ou un dossier et met à jour les références dans tous les `.typ`.
@@ -256,6 +321,8 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<Vec<String>> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // Fichier principal avant le renommage : celui choisi par l'utilisateur, ou « main.typ » par défaut.
+    let main_before = main_file(root);
     if case_only {
         // Windows et macOS : « Logo.png » → « logo.png » désigne le même fichier ; on passe par un nom intermédiaire.
         let tmp = from.with_file_name(format!(".typhive-renommage-{}", std::process::id()));
@@ -267,9 +334,10 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<Vec<String>> {
     } else {
         std::fs::rename(&from, &to)?;
     }
-    // Le fichier principal choisi par l'utilisateur suit son renommage (ou celui de son dossier).
+    // Le fichier principal suit son renommage (ou celui de son dossier) : renommer « main.typ » en « these.typ »
+    // ne doit pas faire compiler un autre fichier à sa place.
     let cfg = load_config(root);
-    if let Some(m) = cfg.main.as_deref() {
+    if let Some(m) = main_before.as_deref() {
         let moved = if m == old.trim_matches('/') {
             Some(new.to_string())
         } else {
@@ -293,51 +361,13 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<Vec<String>> {
         } else {
             e.path.clone()
         };
-        let mut updated = rewrite_references(&text, &origin, old, new);
-        if origin != e.path {
-            // Re-exprime les références relatives depuis le nouvel emplacement.
-            updated = rebase_relative(&updated, &origin, &e.path, root, old, new);
-        }
+        let updated = rewrite_after_rename(&text, &origin, &e.path, Some(root), old, new);
         if updated != text {
             write_text(root, &e.path, &updated)?;
             changed.push(e.path);
         }
     }
     Ok(changed)
-}
-
-/// Quand un fichier .typ est déplacé, ses références relatives vers d'autres fichiers doivent
-/// être recalculées. On ne traite que les chaînes qui désignent un fichier existant.
-fn rebase_relative(text: &str, old_file: &str, new_file: &str, root: &Path, old: &str, new: &str) -> String {
-    let old_dir = old_file.rsplit_once('/').map(|x| x.0).unwrap_or("");
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(i) = rest.find('"') {
-        out.push_str(&rest[..=i]);
-        rest = &rest[i + 1..];
-        let Some(j) = rest.find('"') else { break };
-        let lit = &rest[..j];
-        let mut replacement = lit.to_string();
-        if !lit.starts_with('/') && !lit.is_empty() && !lit.contains('\n') && !lit.starts_with('@') {
-            let joined = normalize(&format!("{old_dir}/{lit}"));
-            // Cible : où se trouve ce fichier maintenant (il a pu être renommé aussi).
-            let target_now = if joined == old {
-                new.to_string()
-            } else if let Some(r) = joined.strip_prefix(&format!("{old}/")) {
-                format!("{new}/{r}")
-            } else {
-                joined.clone()
-            };
-            if resolve(root, &target_now).map(|p| p.exists()).unwrap_or(false) {
-                replacement = relative_from(new_file, &target_now);
-            }
-        }
-        out.push_str(&replacement);
-        out.push('"');
-        rest = &rest[j + 1..];
-    }
-    out.push_str(rest);
-    out
 }
 
 fn normalize(path: &str) -> String {
@@ -499,14 +529,20 @@ pub fn create_project(parent: &Path, name: &str) -> Result<PathBuf> {
 /// Texte sûr à placer tel quel dans du contenu Typst : « Prix $5 » ou « Cours @maths » ne doivent pas être lus comme du code.
 pub fn typst_markup_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 4);
+    // Début du texte (espaces mis à part) : un modèle peut placer le nom seul sur sa ligne, où « = », « - », « + »
+    // et « 1. » feraient un titre ou une liste. Ailleurs ils restent tels quels (« Jean-Pierre », « v1.2 »).
+    let mut start = true;
+    let mut digits = false;
     for c in text.chars() {
-        match c {
-            '\n' | '\r' | '\t' => out.push(' '),
-            '\\' | '#' | '$' | '@' | '*' | '_' | '`' | '<' | '>' | '[' | ']' | '~' | '/' => {
-                out.push('\\');
-                out.push(c);
-            }
-            c => out.push(c),
+        let c = if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c };
+        let lead = (start && matches!(c, '=' | '-' | '+')) || (digits && c == '.');
+        if lead || matches!(c, '\\' | '#' | '$' | '@' | '*' | '_' | '`' | '<' | '>' | '[' | ']' | '~' | '/') {
+            out.push('\\');
+        }
+        out.push(c);
+        if c != ' ' {
+            digits = (start || digits) && c.is_ascii_digit();
+            start = false;
         }
     }
     out
@@ -863,9 +899,16 @@ mod tests {
 /// Renvoie les fichiers modifiés. Refuse un nom invalide ou déjà utilisé.
 pub fn rename_label(root: &Path, old: &str, new: &str) -> Result<Vec<String>> {
     use typst_syntax::{parse, LinkedNode, SyntaxKind};
-    let valid = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')) && !n.starts_with(|c: char| c.is_ascii_digit());
+    // Une lettre ou _ au début (« @:a » ou « @-a » ne sont pas des références) ; un point ou deux-points final n'appartient
+    // pas à la référence : « @fin. » se lit « @fin » suivi d'un point.
+    let valid = |n: &str| {
+        !n.is_empty()
+            && n.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.'))
+            && n.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && !n.ends_with(['.', ':'])
+    };
     if !valid(new) {
-        return Err(Error::msg("Nom d'étiquette invalide : utilisez des lettres, chiffres, - _ : ou ."));
+        return Err(Error::msg("Nom d'étiquette invalide : commencez par une lettre, puis lettres, chiffres, - _ : ou . (ni . ni : à la fin)"));
     }
     if old == new {
         return Ok(vec![]);

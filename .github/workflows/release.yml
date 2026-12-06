@@ -24,9 +24,9 @@ jobs:
     # mais n'empêche plus de fabriquer et publier les installateurs (les tests tournent aussi chez vous).
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm }
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Dépendances Linux
@@ -62,9 +62,9 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm }
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || matrix.platform == 'macos-15-intel' && 'x86_64-apple-darwin' || '' }}
@@ -121,5 +121,7 @@ jobs:
           releaseBody: "Téléchargez l'installateur de votre système ci-dessous (Windows : .msi ou .exe, macOS : .dmg, Linux : .AppImage ou .deb)."
           releaseDraft: true
           prerelease: false
-          uploadUpdaterJson: true
+          # Fichier latest.json des mises à jour automatiques : « includeUpdaterJson » est le nom exact attendu par tauri-action
+          # (l'ancien « uploadUpdaterJson » n'existe pas : il était ignoré, et seul le réglage par défaut faisait le travail).
+          includeUpdaterJson: true
           args: ${{ matrix.args }} ${{ hashFiles('updater.conf.json') != '' && '--config updater.conf.json' || '' }}

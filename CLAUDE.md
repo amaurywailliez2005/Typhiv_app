@@ -45,6 +45,8 @@ Dis toujours honnêtement ce qui n'a PAS été testé sur un vrai Windows ou un 
 - Quand l'utilisateur extrait une archive par-dessus son dossier, les fichiers **supprimés** restent chez lui
   (c'est ainsi que `FocusMode.tsx` a cassé la construction). Quand tu supprimes un fichier, dis-le-lui explicitement.
 - Arguments des commandes Tauri : camelCase côté JS, snake_case côté Rust.
+- Commandes Tauri rangées par thème dans `src-tauri/src/cmd_*.rs` (`pub`, enregistrées dans `lib.rs` avec le fichier devant :
+  `cmd_git::git_status`) ; logique de l'interface dans `src/actions/*.ts` (`src/actions.ts` = sommaire). Voir DEVELOPPEMENT.md.
 - Catalogue des modèles officiels (Typst Universe) : format et adresses écrits de mémoire, jamais testés contre le vrai
   réseau ; en cas de souci, voir `crates/typhive-core/src/universe.rs` (`parse_index`, `thumb`, `archive`).
 - Réservations « ✋ je travaille dessus » : branche Git `typhive-claims`, jamais testée contre un vrai GitHub

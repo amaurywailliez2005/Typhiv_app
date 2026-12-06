@@ -34,3 +34,11 @@ export function deletesInstructions(path: string, files: string[]): boolean {
   const dir = path.replace(/\/+$/, "") + "/";
   return files.some((f) => f.startsWith(dir) && isInstructionsFile(f));
 }
+
+/**
+ * Renommer `path` en `target` ferait-il perdre le fichier des consignes à l'IA ? Vrai si c'est ce fichier et que le nouveau
+ * nom n'est plus reconnu (ex. « notes.md »). Le déplacer dans un autre dossier, ou changer la casse, reste permis.
+ */
+export function renameLosesInstructions(path: string, target: string): boolean {
+  return isInstructionsFile(path) && !isInstructionsFile(target);
+}

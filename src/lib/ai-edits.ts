@@ -12,13 +12,19 @@ export type EditState = "todo" | "ok" | "no" | "missing" | "ambiguous";
 
 const BLOCK = /^<{7}[ \t]*([^\n]*?)[ \t]*\r?\n([\s\S]*?)^={7}[ \t]*\r?\n([\s\S]*?)^>{7}[^\n]*$/gm;
 
-/** Chemin proposé par l'IA → chemin du projet, ou null s'il sort du projet ou vise l'historique Git. */
+/** Le nom désigne-t-il un dossier d'historique Git ? Windows ignore la casse et les points ou espaces finaux. */
+const isGitDir = (part: string) => part.replace(/[. ]+$/, "").toLowerCase() === ".git";
+
+/**
+ * Chemin proposé par l'IA → chemin du projet, ou null s'il sort du projet ou vise un historique Git. Un `.git` est refusé
+ * à n'importe quel niveau (un sous-dossier peut être lui-même un dépôt, par exemple un modèle cloné). Les deux-points
+ * sont refusés : sous Windows ils désignent un lecteur (« c: ») ou un flux caché d'un fichier (« a.typ:x »).
+ */
 export function cleanPath(raw: string): string | null {
   const p = raw.trim().replace(/^[`"'*]+|[`"'*]+$/g, "").replace(/\\/g, "/").replace(/^(\.\/)+/, "");
-  if (!p || p.startsWith("/") || /^[a-z]:/i.test(p)) return null;
+  if (!p || p.startsWith("/") || p.includes(":")) return null;
   const parts = p.split("/");
-  if (parts.some((x) => x === ".." || x === "" || x === ".")) return null;
-  if (parts[0]!.replace(/[. ]+$/, "").toLowerCase() === ".git") return null;
+  if (parts.some((x) => x === ".." || x === "" || x === "." || isGitDir(x))) return null;
   return p;
 }
 

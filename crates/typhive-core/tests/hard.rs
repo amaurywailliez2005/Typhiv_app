@@ -375,3 +375,25 @@ fn outline_survives_include_loops_and_missing_files() {
     let titles: Vec<&str> = h.iter().map(|x| x.title.as_str()).collect();
     assert_eq!(titles, vec!["Début", "A"]);
 }
+
+#[test]
+fn pasted_images_never_overwrite_and_leave_no_temporary_file() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let png = [0x89u8, b'P', b'N', b'G', 0, 1, 2, 3, 255];
+    // Dossier créé au besoin, contenu exact (octets quelconques).
+    assert_eq!(project::save_new_bytes(root, "images/collage.png", &png).unwrap(), "images/collage.png");
+    assert_eq!(std::fs::read(root.join("images/collage.png")).unwrap(), png);
+    // Le nom existe : -2, puis -3 ; l'image d'origine n'est jamais écrasée.
+    assert_eq!(project::save_new_bytes(root, "images/collage.png", b"deux").unwrap(), "images/collage-2.png");
+    assert_eq!(project::save_new_bytes(root, "/images/collage.png", b"trois").unwrap(), "images/collage-3.png");
+    assert_eq!(std::fs::read(root.join("images/collage.png")).unwrap(), png);
+    assert_eq!(std::fs::read(root.join("images/collage-3.png")).unwrap(), b"trois");
+    // Sans extension.
+    assert_eq!(project::save_new_bytes(root, "images/brut", b"x").unwrap(), "images/brut");
+    assert_eq!(project::save_new_bytes(root, "images/brut", b"y").unwrap(), "images/brut-2");
+    // Aucun fichier temporaire oublié dans le dossier.
+    let names: Vec<String> = std::fs::read_dir(root.join("images")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(names.iter().all(|n| !n.contains("tmp")), "{names:?}");
+    assert_eq!(names.len(), 5, "{names:?}");
+}

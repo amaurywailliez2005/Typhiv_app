@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errMsg, type SearchHit } from "../api";
-import { followJump, reloadAll, saveAll } from "../actions";
+import { followJump, replaceInProject, saveAll } from "../actions";
 import { askConfirm, toast, useStore, type Project } from "../store";
 import { editors } from "../lib/bridge";
 import { Btn, Seg } from "../components/ui";
@@ -34,12 +34,8 @@ export function SearchPanel({ project }: { project: Project }) {
   const replaceAll = async () => {
     const ok = await askConfirm({ title: "Tout remplacer", message: `Remplacer « ${q} » par « ${repl} » dans ${new Set(hits.map((h) => h.path)).size} fichier(s) (${hits.length} occurrence(s)) ?`, confirm: "Remplacer", danger: true });
     if (!ok) return;
-    try {
-      const only = scope === "cur" && project.active ? [project.active] : [];
-      const done = await api.replaceProject(root, { query: q, case_sensitive: cs, only }, repl);
-      await reloadAll(root);
-      toast("success", `${done.reduce((a, d) => a + d[1], 0)} remplacement(s) dans ${done.length} fichier(s)`);
-    } catch (e) { toast("error", errMsg(e)); }
+    const only = scope === "cur" && project.active ? [project.active] : [];
+    await replaceInProject(root, { query: q, case_sensitive: cs, only }, repl);
   };
 
   const byFile = hits.reduce<Record<string, SearchHit[]>>((a, h) => ((a[h.path] ??= []).push(h), a), {});

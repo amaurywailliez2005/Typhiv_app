@@ -30,6 +30,15 @@ Si le téléchargement échoue, le build continue et Typhive utilisera le Git in
 ### Journal d'erreurs
 `Réglages → Afficher le journal d'erreurs` ouvre le fichier `typhive.log` (jetons et mots de passe masqués) à envoyer en cas de bug.
 Tests : `cargo test -p typhive-core` (moteur, Git avec vrais conflits, GitHub simulé) et `npx vitest run`.
+- **Parcours de l'interface** (`src/lib/parcours-*.test.ts`) : les actions sont rejouées comme par un utilisateur, derrière
+  un faux disque et un faux Git en mémoire (`src/lib/fake-api.ts`), avec les vrais délais d'enregistrement automatique.
+  Le faux disque peut refuser d'écrire (`disk.failWrite`) et le faux GitHub être injoignable (`git.online`, `git.pullError`).
+  Règle vérifiée partout : une action qui réécrit des fichiers sur le disque puis les relit (récupérer, renommer,
+  remplacer…) enregistre d'abord la frappe, et s'arrête si ce n'est pas possible.
+- **Simulations à graine** (moteur) : `tests/simulation_git.rs` (équipe de 2 à 5 personnes sur un vrai dépôt),
+  `tests/simulation_fichiers.rs` (opérations de fichiers au hasard), `tests/robustesse.rs` (modèles abîmés au hasard).
+  La version courte tourne à chaque fois ; la longue est marquée `#[ignore]` (une graine qui échoue se rejoue à l'identique) :
+  `cargo test -p typhive-core --test simulation_git -- --ignored` (environ 1 h), idem avec `simulation_fichiers` et `robustesse`.
 `./target/debug/typhive /chemin/projet` ouvre directement un dossier.
 
 ## Connexion GitHub
@@ -55,7 +64,7 @@ Créez une fois l'OAuth App (ci-dessus), puis mettez son Client ID **public** (`
 - **Mode local** (Réglages) : masque Git/Partage ; sauvegardes automatiques toutes les 10 min (20 dernières, restauration réversible).
 - **Modèles de projet** : 7 modèles inclus hors ligne (rapport, **travail de semestre, rapport de laboratoire, CV, compte rendu de réunion, présentation**, lettre — sans paquet, testés à la compilation) + dépôt GitHub de modèles (`typhive-app/templates` par défaut, modifiable dans Réglages, dépôts personnalisés possibles). Format d'un dépôt : un dossier par modèle contenant `template.json` (`{"name","description"}`), `preview.png` facultatif et les fichiers du projet ; `{{name}}` est remplacé par le nom du projet.
 - **Édition** : Ctrl+P ouverture rapide (fichiers, titres, étiquettes, snippets) · panneau **Mise en forme** pour débutants (gras, titres, listes, tableau, image…) · **aide au survol** des fonctions Typst et **Ctrl+clic = aller à la définition** · **mise en forme du code** (typstyle, Ctrl+Alt+L) · **mode présentation** plein écran (F5) · **renommer une étiquette** `<nom>` et tous ses `@nom` (panneau Bibliographie).
-- **Fichiers** : glisser-déposer pour déplacer (les `#include`, `#image`… suivent, bouton Annuler) · ✋ « je travaille sur ce fichier » (marqueur partagé dans `.typhive/claims.json`, avertissement à l'ouverture par un collègue).
+- **Fichiers** : glisser-déposer pour déplacer (les `#include`, `#image`… suivent, bouton Annuler) · ✋ « je travaille sur ce fichier » (réservation partagée sur la branche technique `typhive-claims`, sans toucher au travail en cours ; avertissement à l'ouverture par un collègue).
 - **Dupliquer / modèles** : Dossier ▾ → « Dupliquer ce projet… » (avec ou sans historique) ; « Ce projet est un modèle… » marque le dossier (bandeau « Mettre à jour le modèle » / « Créer un projet à partir de celui-ci »).
 - **Versions automatiques** (Réglages) : « Version automatique » toutes les X minutes si le projet a changé ; regroupées dans l'historique, locales jusqu'à « Envoyer ».
 - **Zotero** : exporter la collection en *Better BibTeX* « Garder à jour » vers `refs.bib` ; Typhive relit le fichier au retour dans la fenêtre (voir l'aide).
@@ -134,6 +143,21 @@ GitHub uniquement (pas GitLab) · pas de séparateur redimensionnable ·  **non 
 Bouton **Gérer Git et GitHub…** sur la page d'accueil (aussi dans le menu « Dossier » et la palette de commandes) :
 - *Sur cet ordinateur* : taille du dépôt, **nettoyer l'historique** (gc), lister puis supprimer les **fichiers non suivis**, **débrancher GitHub**, **supprimer l'historique Git** (les fichiers du projet sont toujours conservés), retirer de la liste des récents. Les actions destructrices demandent un second clic.
 - *Mes dépôts GitHub* : cloner, **supprimer un dépôt** (confirmation en tapant son nom ; GitHub exige un droit supplémentaire, bouton « Autoriser la suppression »).
+
+## Organisation du code
+
+- **Interface** (`src/`) : les composants restent fins ; toute la logique est dans `src/actions/`, rangée par thème
+  (`base`, `app`, `projects`, `files`, `compile`, `git`, `auto`, `github`, `claims`, `snippets`, `editing`).
+  `src/actions.ts` n'est plus que le sommaire (`export *`) : les composants importent toujours depuis `../actions`.
+  `src/actions/modules.test.ts` vérifie que chaque fichier se charge quel que soit l'ordre et qu'aucun nom n'est exporté deux fois.
+- **Coque Tauri** (`src-tauri/src/`) : `lib.rs` garde l'état partagé, le démarrage et la liste `generate_handler!` ;
+  les commandes sont rangées par thème dans `cmd_app.rs`, `cmd_projects.rs`, `cmd_document.rs`, `cmd_git.rs`,
+  `cmd_github.rs`, `cmd_ai.rs`, et le jeton GitHub dans `tokens.rs`. Une commande doit être `pub` et enregistrée avec
+  son fichier devant son nom (`cmd_git::git_status`).
+- **Test de contrat** (`src/lib/tauri-contract.test.ts`) : relit `src/api.ts` et toute la coque Tauri, et vérifie noms de
+  commandes, arguments (camelCase ⇄ snake_case), enregistrement, fichier de chaque commande et champs des structures échangées.
+- **Cœur** (`crates/typhive-core`) : toute la logique testable (Git, GitHub, compilation, IA…). Les lectures des sorties
+  de Git sont des fonctions pures testées à part (`tests/git_parsers.rs`).
 
 ## Corrections récentes
 - Visite guidée : le cadre et la bulle restent toujours entièrement visibles (cibles au bord de la fenêtre comprises).

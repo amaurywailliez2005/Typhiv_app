@@ -126,16 +126,20 @@ async fn invite_maps_roles_and_reports_pending() {
 #[tokio::test]
 async fn personal_repos_get_a_clear_message_instead_of_validation_failed() {
     // Réponse réelle de GitHub (vue dans le journal de l'utilisateur) : 422 « Validation Failed ».
-    let (api, log) = serve(vec![(422, r#"{"message":"Validation Failed"}"#), (422, r#"{"message":"Validation Failed"}"#),
+    let (api, log) = serve(vec![(422, r#"{"message":"Validation Failed"}"#), (422, r#"{"message":"Validation Failed","errors":[]}"#),
+        (422, r#"{"message":"Validation Failed","errors":[{"message":"invitee is already invited"}]}"#),
         (422, r#"{"message":"Validation Failed","errors":[{"message":"invitee is already invited"}]}"#)]);
     let gh = GitHub::new("t").with_api(api);
     let e = gh.invite("amaury", "essai", "sofia", "read").await.unwrap_err().to_string();
     assert!(e.contains("compte personnel") && !e.contains("Validation Failed"), "{e}");
     assert!(gh.invite("amaury", "essai", "sofia", "admin").await.unwrap_err().to_string().contains("organisation"));
     // Pour le rôle « écriture », toujours possible : on garde l'explication de GitHub.
+    // Une raison précise donnée par GitHub n'est jamais cachée derrière l'explication « dépôt personnel ».
+    let e = gh.invite("labo", "essai", "sofia", "read").await.unwrap_err().to_string();
+    assert!(e.contains("already invited") && !e.contains("compte personnel"), "{e}");
     let e = gh.invite("amaury", "essai", "sofia", "write").await.unwrap_err().to_string();
     assert!(e.contains("already invited"), "{e}");
-    assert_eq!(log.lock().unwrap().len(), 3);
+    assert_eq!(log.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]

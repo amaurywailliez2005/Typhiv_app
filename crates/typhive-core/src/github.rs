@@ -63,7 +63,7 @@ impl Repo {
     /// Dépôt d'un compte personnel : GitHub n'y connaît qu'un seul rôle pour les collaborateurs
     /// (lecture + écriture) ; « lecture seule » et « admin » n'existent que dans les organisations.
     pub fn is_personal(&self) -> bool {
-        self.owner.as_ref().map_or(false, |o| o.kind == "User")
+        self.owner.as_ref().is_some_and(|o| o.kind == "User")
     }
 }
 
@@ -308,8 +308,20 @@ impl GitHub {
             .await?;
         let status = r.status();
         if status.as_u16() == 422 && role != "write" {
-            // Cas courant : dépôt d'un compte personnel, où GitHub refuse tout autre rôle que « écriture ».
-            return Err(Error::GitHub(PERSONAL_ROLES.into()));
+            // Dépôt d'un compte personnel : GitHub refuse tout autre rôle que « écriture » par un simple « Validation Failed »,
+            // sans autre précision. S'il donne une raison précise (personne déjà invitée…), c'est elle qu'on affiche.
+            let body = r.text().await.unwrap_or_default();
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            let reason = v["errors"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(|e| e["message"].as_str().map(String::from).or_else(|| e.as_str().map(String::from)))
+                .unwrap_or_default();
+            if reason.trim().is_empty() {
+                return Err(Error::GitHub(PERSONAL_ROLES.into()));
+            }
+            let detail = v["message"].as_str().unwrap_or("");
+            return Err(Error::GitHub(format!("{detail} {reason}").trim().to_string()));
         }
         check(r).await?;
         // 201 = invitation envoyée ; 204 = déjà collaborateur (rôle mis à jour)

@@ -11,13 +11,13 @@ export interface EditorHandle {
   /** Le curseur est-il à l'intérieur d'une formule $…$ ? */
   inMath(): boolean;
   cursor(): { line: number; column: number };
-  /** Si le mot juste avant le curseur est `prefix`, le remplace par `text`. */
   /** Surligne toutes les occurrences d'un texte (`null` pour effacer). */
   highlight(query: string | null, caseSensitive?: boolean): void;
-  /** Remplace le texte entre deux positions (utilisé par la correction orthographique). */
-  /** Position (début, fin) dans le document d'une ligne/colonne, et texte d'une zone. */
+  /** Souligne les fautes d'orthographe et de grammaire trouvées. */
   setFaults(faults: import("./spell").Fault[]): void;
+  /** Remplace le texte entre deux positions (utilisé par la correction orthographique). */
   replaceRange(from: number, to: number, text: string): void;
+  /** Si le mot juste avant le curseur est le préfixe d'un snippet (`lookup` donne son texte), le remplace. */
   expandPrefix(lookup: (word: string) => string | null): boolean;
   /** Entoure la sélection (ou un texte d'exemple, qui reste sélectionné) : `*gras*`, `#underline[…]`… */
   wrap(before: string, after: string, placeholder: string): void;

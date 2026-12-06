@@ -1,4 +1,5 @@
-import { api } from "./api";
+import { api, errMsg } from "./api";
+import { t } from "./i18n";
 import { saveSettingsPatch } from "./actions";
 import { findFaults, langAt, normalizeLang, warmSpeller, type Fault, type SpellLang } from "./lib/spell";
 import { useStore, toast } from "./store";
@@ -64,18 +65,38 @@ export function isKnown(root: string, lang: SpellLang, word: string): boolean {
   return appWords(lang).some((x) => norm(x) === w) || projectWordsOf(root, lang).some((x) => norm(x) === w);
 }
 
-export async function loadProjectWords(root: string) {
-  let words: Record<string, string[]> = {};
+/** Dictionnaire du projet tel qu'il est sur le disque ; `null` s'il est absent ou illisible. */
+async function readProjectWords(root: string): Promise<Record<string, string[]> | null> {
   try {
     const parsed = JSON.parse(await api.readText(root, DICT_FILE)) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     // Fichier partagé par Git, parfois modifié à la main : on ne garde que des listes de mots.
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      for (const [lang, list] of Object.entries(parsed as Record<string, unknown>)) {
-        if (Array.isArray(list)) words[lang] = list.filter((w): w is string => typeof w === "string");
-      }
+    const words: Record<string, string[]> = {};
+    for (const [lang, list] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(list)) words[lang] = list.filter((w): w is string => typeof w === "string");
     }
-  } catch { /* pas encore de dictionnaire de projet */ }
+    return words;
+  } catch { return null; /* pas encore de dictionnaire de projet */ }
+}
+
+export async function loadProjectWords(root: string) {
+  const words = (await readProjectWords(root)) ?? {};
   useStore.setState((s) => ({ projectWords: { ...s.projectWords, [root]: words }, spellRev: s.spellRev + 1 }));
+}
+
+/**
+ * Change le dictionnaire du projet en repartant du fichier sur le disque (un collègue a pu y ajouter des mots, reçus
+ * par Git) : seul le mot ajouté ou retiré change, les autres restent.
+ */
+async function updateProjectWords(root: string, lang: string, change: (list: string[]) => string[]) {
+  const all = { ...((await readProjectWords(root)) ?? useStore.getState().projectWords[root] ?? {}) };
+  all[lang] = change(all[lang] ?? []);
+  useStore.setState((s) => ({ projectWords: { ...s.projectWords, [root]: all } }));
+  try {
+    await api.writeText(root, DICT_FILE, JSON.stringify(all, null, 2) + "\n");
+  } catch (e) {
+    toast("error", `${t("Le dictionnaire du projet n'a pas pu être enregistré")} : ${errMsg(e)}`);
+  }
 }
 
 export async function addWord(root: string, lang: SpellLang, word: string, where: "app" | "project") {
@@ -85,10 +106,7 @@ export async function addWord(root: string, lang: SpellLang, word: string, where
     all[lang] = [...new Set([...(all[lang] ?? []), w])].sort((a, b) => a.localeCompare(b));
     await saveSettingsPatch({ prefs: { ...prefs(), customWords: all } });
   } else {
-    const all = { ...(useStore.getState().projectWords[root] ?? {}) };
-    all[lang] = [...new Set([...(all[lang] ?? []), w])].sort((a, b) => a.localeCompare(b));
-    useStore.setState((s) => ({ projectWords: { ...s.projectWords, [root]: all } }));
-    await api.writeText(root, DICT_FILE, JSON.stringify(all, null, 2) + "\n");
+    await updateProjectWords(root, lang, (list) => [...new Set([...list, w])].sort((a, b) => a.localeCompare(b)));
   }
   useStore.setState((s) => ({ spellRev: s.spellRev + 1 }));
 }
@@ -99,10 +117,7 @@ export async function removeWord(root: string | null, lang: string, word: string
     all[lang] = (all[lang] ?? []).filter((x) => x !== word);
     await saveSettingsPatch({ prefs: { ...prefs(), customWords: all } });
   } else if (root) {
-    const all = { ...(useStore.getState().projectWords[root] ?? {}) };
-    all[lang] = (all[lang] ?? []).filter((x) => x !== word);
-    useStore.setState((s) => ({ projectWords: { ...s.projectWords, [root]: all } }));
-    await api.writeText(root, DICT_FILE, JSON.stringify(all, null, 2) + "\n");
+    await updateProjectWords(root, lang, (list) => list.filter((x) => x !== word));
   }
   useStore.setState((s) => ({ spellRev: s.spellRev + 1 }));
 }

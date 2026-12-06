@@ -181,7 +181,7 @@ describe("fichier de consignes pour l'IA", () => {
   });
 });
 
-import { deletesInstructions } from "./instructions";
+import { deletesInstructions, renameLosesInstructions } from "./instructions";
 describe("le fichier de consignes ne peut pas être supprimé (mais peut être déplacé)", () => {
   const files = ["main.typ", "settings/consignes-ia.md", "settings/theme.typ", "chap/01.typ"];
   it("refuse de supprimer le fichier lui-même, quel que soit son nom exact", () => {
@@ -196,5 +196,19 @@ describe("le fichier de consignes ne peut pas être supprimé (mais peut être d
     expect(deletesInstructions("settings/theme.typ", files)).toBe(false);
     expect(deletesInstructions("chap", files)).toBe(false);
     expect(deletesInstructions("set", files)).toBe(false);
+  });
+});
+
+describe("renommer le fichier de consignes", () => {
+  it("le déplacer ou changer la casse : permis", () => {
+    expect(renameLosesInstructions("settings/consignes-ia.md", "docs/consignes-ia.md")).toBe(false);
+    expect(renameLosesInstructions("consignes-ia.md", "settings/Consignes_IA.md")).toBe(false);
+  });
+  it("lui donner un nom que l'IA ne reconnaît plus : refusé", () => {
+    expect(renameLosesInstructions("settings/consignes-ia.md", "settings/notes.md")).toBe(true);
+    expect(renameLosesInstructions("settings/consignes-ia.md", "settings/consignes-ia.txt")).toBe(true);
+  });
+  it("les autres fichiers : aucune restriction", () => {
+    expect(renameLosesInstructions("main.typ", "notes.md")).toBe(false);
   });
 });

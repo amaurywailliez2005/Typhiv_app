@@ -122,7 +122,7 @@ export async function answerInvitation(n: Notice, accept: boolean) {
 
 export async function fetchNewVersions(n: Notice) {
   if (!n.root) return;
-  await gitPull(n.root);
+  const ok = await gitPull(n.root);
   await refreshGit(n.root);
-  dismissNotice(n.id);
+  if (ok) dismissNotice(n.id); // hors ligne ou conflit : l'annonce reste, rien n'a encore été récupéré
 }
