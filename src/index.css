@@ -27,6 +27,8 @@
   --on-acc: #0c1117;
   --syn-heading: #7fb0ff; --syn-comment: #5d667b; --syn-keyword: #c792ea; --syn-func: #3cc4c4;
   --syn-math: #e5b567; --syn-string: #7cc98f; --syn-label: #f09483; --syn-number: #f78c6c;
+  /* Blocs de code ```langage : thème « Typst Light » de l'aperçu, éclairci pour rester lisible sur fond sombre */
+  --raw-kw: #f0717d; --raw-const: #f06aa8; --raw-str: #5fc35a; --raw-esc: #4fbac6; --raw-com: #8b8b94; --raw-fn: #8aa3f0;
   --preview-bg: #0d0f14;
 }
 :root[data-theme="light"] {
@@ -36,6 +38,8 @@
   --on-acc: #ffffff;
   --syn-heading: #1f5fbf; --syn-comment: #8a93a5; --syn-keyword: #8b3fb8; --syn-func: #0b7f83;
   --syn-math: #a86a00; --syn-string: #2a7a41; --syn-label: #c24a36; --syn-number: #c4501f;
+  /* Blocs de code ```langage : exactement les couleurs du thème « Typst Light » de l'aperçu (typst-library raw.rs) */
+  --raw-kw: #d73948; --raw-const: #b60157; --raw-str: #198810; --raw-esc: #1d6c76; --raw-com: #74747c; --raw-fn: #4b69c6;
   --preview-bg: #dfe2ea;
 }
 
@@ -62,6 +66,8 @@ select, input, textarea { background: var(--bg); color: var(--fg); border: 1px s
 .tok-strong { font-weight: 700; }
 .tok-emphasis { font-style: italic; }
 .tok-meta { color: var(--dim); }
+.tok-raw-kw { color: var(--raw-kw); } .tok-raw-const { color: var(--raw-const); } .tok-raw-str { color: var(--raw-str); }
+.tok-raw-esc { color: var(--raw-esc); } .tok-raw-com { color: var(--raw-com); } .tok-raw-fn { color: var(--raw-fn); }
 /* Mise en page de base de CodeMirror, doublée ici en CSS statique pour ne dépendre d'aucune injection de styles */
 .cm-editor { display: flex; flex-direction: column; }
 .cm-scroller { display: flex !important; align-items: flex-start !important; position: relative; z-index: 0; }

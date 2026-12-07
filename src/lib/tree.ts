@@ -38,3 +38,14 @@ export function flatten(nodes: TreeNode[], collapsed: Set<string>): TreeNode[] {
 export const dirname = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 export const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 export const isTypst = (p: string) => p.toLowerCase().endsWith(".typ");
+
+/**
+ * Renommer un fichier en oubliant son extension (« code.typ » → « code ») : on la garde, sinon Typhive ne le
+ * reconnaîtrait plus (ni coloration, ni orthographe, ni grammaire). Un nom qui en a une autre est laissé tel quel.
+ */
+export function keepExtension(from: string, to: string, isDir: boolean): string {
+  if (isDir) return to;
+  const ext = /^.+(\.[^./]+)$/.exec(basename(from))?.[1]; // « .gitignore » n'a pas d'extension : c'est son nom
+  const name = basename(to);
+  return ext && !name.includes(".") ? to + ext : to;
+}

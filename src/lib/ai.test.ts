@@ -134,7 +134,7 @@ describe("traductions de l'assistant", () => {
       expect(DE[k], `DE manquant : ${k}`).toBeTruthy();
     }
     expect(translate("Gemini a refusé de répondre (SAFETY).", "de")).toBe("Gemini hat die Antwort verweigert (SAFETY).");
-  });
+  }, 30_000); // charge les deux gros fichiers de traduction : plus de 5 s sur une machine occupée
 });
 
 describe("service par projet et modifications", () => {

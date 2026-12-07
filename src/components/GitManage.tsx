@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { guard, openExternal, openProjectAt, refreshGit, rememberAccount, saveSettingsPatch } from "../actions";
+import { guard, openExternal, revealFolder, openProjectAt, refreshGit, rememberAccount, saveSettingsPatch } from "../actions";
 import { api, errMsg, type Repo } from "../api";
 import { toast, useStore } from "../store";
 import { Armed, Btn, cx } from "./ui";
@@ -42,6 +42,7 @@ function LocalTab() {
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <Btn onClick={() => { close(); void openProjectAt(root); }}>Ouvrir</Btn>
+              <Btn kind="ghost" title="Montre ce dossier dans l'Explorateur de fichiers" onClick={() => void revealFolder(root)}>Ouvrir l'emplacement</Btn>
               {isRepo && (
                 <>
                   <Btn disabled={r.busy} title="Compacte l'historique et efface les restes inutiles. Vos fichiers et versions ne changent pas." onClick={() => void run(root, async () => { const [a, b] = await api.gitMaintenance(root); toast("success", a > b ? `Nettoyé : ${fmtSize(a - b)} gagnés` : "Déjà propre"); })}>Nettoyer l'historique</Btn>

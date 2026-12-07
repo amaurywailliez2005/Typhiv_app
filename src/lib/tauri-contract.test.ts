@@ -154,12 +154,16 @@ describe("contrat interface ⇄ Rust", () => {
     expect(problems).toEqual([]);
   });
 
-  it("l'évènement de connexion GitHub porte le même nom des deux côtés", () => {
-    const emitted = [...SHELL_RS.matchAll(/\.emit\("([^"]+)"/g)].map((m) => m[1]);
-    const modals = read("../components/Modals.tsx");
-    const listened = [...modals.matchAll(/listen<[^>]*>\("([^"]+)"/g)].map((m) => m[1]);
-    expect(emitted).toEqual(["github-login"]);
-    expect(listened).toContain("github-login");
+  it("chaque évènement envoyé par Rust (connexion GitHub, avancement de la mise à jour) est écouté sous le même nom", () => {
+    const emitted = [...SHELL_RS.matchAll(/\.emit\("([^"]+)"/g)].map((m) => m[1]).sort();
+    const listened = ["../components/Modals.tsx", "../actions/app.ts"].flatMap((f) => [...read(f).matchAll(/listen<[^>]*>\("([^"]+)"/g)].map((m) => m[1]));
+    expect(emitted).toEqual(["github-login", "update-progress"]);
+    for (const e of emitted) expect(listened).toContain(e);
+  });
+
+  it("l'avancement de la mise à jour : même champ des deux côtés (percent)", () => {
+    expect(rustFields(SHELL_RS, "UpdateProgress")).toEqual(["percent"]);
+    expect(read("../actions/app.ts")).toContain("listen<{ percent: number | null }>(\"update-progress\"");
   });
 });
 
@@ -200,7 +204,7 @@ function tsFields(name: string): string[] {
  * un vrai bug (valeur toujours `undefined`) : il n'y a aucune exception possible dans ce sens.
  */
 const UNUSED_BY_UI: Record<string, string[]> = {
-  Repo: ["default_branch", "owner"],
+  Repo: ["default_branch", "owner", "permissions", "pushed_at"],
 };
 
 function expectSameFields(ts: string, rustList: string[]) {
@@ -248,6 +252,12 @@ const PAIRS: [string, string, string][] = [
   ["UniCatalog", "universe.rs", "Catalog"],
   ["FnDef", "ai.rs", "FnDef"],
   ["SpellZones", "spell.rs", "SpellZones"],
+  ["Team", "team.rs", "Team"],
+  ["TeamRepo", "team.rs", "TeamRepo"],
+  ["Reminder", "team.rs", "Reminder"],
+  ["SubTeam", "team.rs", "SubTeam"],
+  ["Topic", "github.rs", "Topic"],
+  ["Message", "github.rs", "Message"],
 ];
 
 describe("structures échangées : mêmes champs des deux côtés", () => {
@@ -263,7 +273,23 @@ describe("structures échangées : mêmes champs des deux côtés", () => {
     ["Published", "Published"],
     ["RepoInfo", "RepoInfo"],
     ["LoginEvent", "LoginEvent"],
+    ["TeamsOut", "TeamsOut"],
+    ["ReplyOut", "ReplyOut"],
   ])("%s (TS) ⇄ coque Tauri::%s", (ts, rs) => {
     expectSameFields(ts, rustFields(SHELL_RS, rs));
+  });
+
+  it("changements de rappels d'équipe : mêmes variantes et mêmes champs des deux côtés (ReminderOp)", () => {
+    const tsUnion = /export type ReminderOp =([\s\S]*?);\r?\n/.exec(API_TS)![1]!;
+    const ts = [...tsUnion.matchAll(/\{\s*kind:\s*"([a-z_]+)";([^}]*)\}/g)]
+      .map((m) => `${m[1]}(${[...m[2]!.matchAll(/([a-z_]+)\s*:/g)].map((f) => f[1]).sort().join(",")})`).sort();
+    const src = core("team.rs");
+    const enumSrc = /pub enum ReminderOp \{([\s\S]*?)\r?\n\}/.exec(src)![1]!;
+    expect(/tag\s*=\s*"kind"\s*,\s*rename_all\s*=\s*"snake_case"/.test(src.split("pub enum ReminderOp")[0]!.slice(-200))).toBe(true);
+    const snake = (x: string) => x.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
+    const rust = [...enumSrc.matchAll(/([A-Z][A-Za-z]*)\s*\{([^}]*)\}/g)]
+      .map((m) => `${snake(m[1]!)}(${[...m[2]!.matchAll(/([a-z_]+)\s*:/g)].map((f) => f[1]).sort().join(",")})`).sort();
+    expect(ts.length).toBe(3);
+    expect(ts).toEqual(rust);
   });
 });

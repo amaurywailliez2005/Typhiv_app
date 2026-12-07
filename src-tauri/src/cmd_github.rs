@@ -185,11 +185,26 @@ pub(crate) struct Published {
 
 /// Crée le dépôt sur GitHub (privé ou public), le relie au dossier et pousse le contenu.
 #[tauri::command]
-pub async fn github_publish(state: S<'_>, root_path: String, name: String, private: bool, description: String) -> Result<Published> {
+pub async fn github_publish(state: S<'_>, root_path: String, name: String, private: bool, description: String, owner: Option<String>, team: Option<String>) -> Result<Published> {
     let token = require_token(&state.store)?;
     let gh = GitHub::new(token.clone());
     let user = gh.user().await?;
-    let repo = gh.create_repo(&name, private, &description).await?;
+    // `owner` = une équipe (organisation GitHub) : le projet lui appartient et tous ses membres le voient.
+    let mut grant_note: Option<String> = None;
+    let repo = match owner.as_deref().map(str::trim).filter(|o| !o.is_empty() && !o.eq_ignore_ascii_case(&user.login)) {
+        Some(org) => {
+            let repo = gh.create_org_repo(org, &name, private, &description, false).await?;
+            // `team` = une sous-équipe : elle reçoit le droit d'écrire dans ce nouveau projet.
+            // Un échec ici n'empêche pas d'envoyer le projet : on le signale seulement.
+            if let Some(slug) = team.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Err(e) = gh.grant_team(org, slug, org, &repo.name, "push").await {
+                    grant_note = Some(format!("Projet publié dans l'équipe, mais la sous-équipe « {slug} » n'a pas reçu l'accès (un administrateur peut le donner sur GitHub). {e}"));
+                }
+            }
+            repo
+        }
+        None => gh.create_repo(&name, private, &description).await?,
+    };
     let (rp, clone_url, st) = (root_path, repo.clone_url.clone(), state.inner().clone());
     let note = blocking(move || {
         let g = git_net(&st, &rp);
@@ -211,7 +226,7 @@ pub async fn github_publish(state: S<'_>, root_path: String, name: String, priva
         Ok(None)
     })
     .await?;
-    Ok(Published { pushed: note.is_none(), repo, note })
+    Ok(Published { pushed: note.is_none(), repo, note: note.or(grant_note) })
 }
 
 #[tauri::command]

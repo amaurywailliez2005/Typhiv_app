@@ -1,5 +1,6 @@
 //! Commandes de l'application : informations, mises à jour, réglages, snippets, journal, fichiers hors projet.
 use super::*;
+use typhive_core::update;
 
 #[derive(Serialize)]
 pub(crate) struct AppInfo {
@@ -47,21 +48,85 @@ pub(crate) async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_u
         .map_err(|e| Error::msg(format!("Mise à jour : {e}")))?
         .build()
         .map_err(|e| Error::msg(format!("Mise à jour : {e}")))?;
-    updater.check().await.map_err(|e| Error::msg(format!("Impossible de vérifier les mises à jour : {e}")))
+    // Le réseau flanche parfois (wifi, réseau d'école…) : jusqu'à 3 essais avant d'abandonner.
+    let mut attempt = 0;
+    loop {
+        match updater.check().await {
+            Ok(u) => {
+                *LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = u.clone();
+                return Ok(u);
+            }
+            Err(e) => {
+                let raw = e.to_string();
+                if attempt < update::RETRY_DELAYS_MS.len() && update::is_network_error(&raw) {
+                    tokio::time::sleep(std::time::Duration::from_millis(update::RETRY_DELAYS_MS[attempt])).await;
+                    attempt += 1;
+                    continue;
+                }
+                typhive_core::journal::log("MISE-A-JOUR", &format!("recherche : {raw}"));
+                return Err(Error::msg(update::friendly_error(update::Stage::Check, &raw)));
+            }
+        }
+    }
 }
+
+/// Dernière mise à jour trouvée : « Mettre à jour » la télécharge directement, sans redemander à GitHub.
+static LAST_UPDATE: std::sync::Mutex<Option<tauri_plugin_updater::Update>> = std::sync::Mutex::new(None);
 
 #[tauri::command]
 pub async fn updater_check(app: AppHandle) -> Result<Option<UpdateInfo>> {
     Ok(find_update(&app).await?.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone() }))
 }
 
+/// Avancement du téléchargement, envoyé à l'interface (événement « update-progress », en pourcents).
+#[derive(Clone, Serialize)]
+struct UpdateProgress {
+    percent: Option<u8>,
+}
+
 #[tauri::command]
 pub async fn updater_install(app: AppHandle) -> Result<()> {
-    let Some(update) = find_update(&app).await? else { return Ok(()) };
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| Error::msg(format!("La mise à jour a échoué : {e}")))?;
+    use tauri::Emitter;
+    let known = LAST_UPDATE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let update = match known {
+        Some(u) => u,
+        None => match find_update(&app).await? {
+            Some(u) => u,
+            None => return Ok(()),
+        },
+    };
+    let mut attempt = 0;
+    loop {
+        let mut done: u64 = 0;
+        let mut last: Option<u8> = None;
+        let progress = app.clone();
+        let result = update
+            .download_and_install(
+                move |chunk, total| {
+                    done += chunk as u64;
+                    let percent = total.filter(|t| *t > 0).map(|t| (done.saturating_mul(100) / t).min(100) as u8);
+                    if percent != last {
+                        last = percent;
+                        let _ = progress.emit("update-progress", UpdateProgress { percent });
+                    }
+                },
+                || {},
+            )
+            .await;
+        match result {
+            Ok(()) => break,
+            Err(e) => {
+                let raw = e.to_string();
+                if attempt < update::RETRY_DELAYS_MS.len() && update::is_network_error(&raw) {
+                    tokio::time::sleep(std::time::Duration::from_millis(update::RETRY_DELAYS_MS[attempt])).await;
+                    attempt += 1;
+                    continue;
+                }
+                typhive_core::journal::log("MISE-A-JOUR", &format!("installation : {raw}"));
+                return Err(Error::msg(update::friendly_error(update::Stage::Install, &raw)));
+            }
+        }
+    }
     app.restart();
 }
 

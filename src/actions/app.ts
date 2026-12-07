@@ -3,12 +3,13 @@
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { api, errMsg } from "../api";
 import { saveSession } from "../lib/session";
-import { detectLang, setLang, startI18n, type UiLang } from "../i18n";
+import { detectLang, setLang, startI18n, t, type UiLang } from "../i18n";
 import { startNotifications } from "../notifications";
 import { warmSpelling } from "../spell-actions";
-import { getProject, toast, useStore } from "../store";
+import { askChoice, dismissToast, getProject, setToastText, toast, useStore } from "../store";
 import { requireOnline, guard, openExternal, saveSettingsPatch } from "./base";
 import { leaveProjectDetailed, openProjectAt } from "./projects";
 import { importDropped } from "./files";
@@ -21,6 +22,8 @@ import { verifyGithub } from "./github";
 let closing = false;
 /** Les questions de fermeture sont affichées : un 2e clic sur ✕ ne ferme pas sans réponse. */
 let asking = false;
+/** Une mise à jour de Typhive est en cours de téléchargement (voir installAppUpdate). */
+let installing = false;
 
 /**
  * Fermeture de l'application : tout est enregistré sur le disque, puis on dit où en est le travail. Si des modifications
@@ -31,6 +34,19 @@ export async function quitSafely() {
   if (closing || asking) return;
   asking = true;
   try {
+    // Mise à jour en cours de téléchargement : fermer l'annule sans rien abîmer (elle n'est installée qu'une fois
+    // téléchargée en entier et sa signature vérifiée) ; on prévient quand même, pour ne pas la perdre par mégarde.
+    if (installing) {
+      const go = await askChoice({
+        title: "Mise à jour en cours",
+        message: "Typhive télécharge sa mise à jour. Si vous fermez maintenant, elle est simplement annulée : rien n'est abîmé, et elle vous sera reproposée au prochain démarrage.",
+        options: [
+          { id: "wait", label: "Attendre la fin", kind: "primary" },
+          { id: "quit", label: "Fermer quand même" },
+        ],
+      });
+      if (go !== "quit") return;
+    }
     const panes = [...new Set(useStore.getState().panes)];
     // Tout est enregistré et rien n'attend d'être envoyé : la fenêtre se ferme sans question.
     for (const root of panes) {
@@ -145,20 +161,53 @@ export async function checkAppUpdate(manual = false) {
   try {
     const u = await api.updaterCheck();
     if (!u) { if (manual) toast("success", "Typhive est à jour"); return; }
-    toast("info", `Typhive ${u.version} est disponible`, {
-      label: "Mettre à jour et redémarrer",
-      run: () => {
-        toast("info", "Téléchargement de la mise à jour…");
-        void api.updaterInstall().catch((e) => toast("error", errMsg(e)));
-      },
-    });
+    // Le message reste affiché jusqu'à ce qu'on clique (ou qu'on le ferme) : pas de course contre la montre.
+    toast("info", t("Typhive {v} est disponible", { v: u.version }), { label: "Mettre à jour et redémarrer", run: () => void installAppUpdate() }, { sticky: true });
   } catch (e) { if (manual) toast("error", errMsg(e)); }
+}
+
+
+/**
+ * Télécharge et installe la mise à jour, puis Typhive redémarre. L'avancement s'affiche (« … 42 % ») dans un message qui
+ * reste visible ; en cas d'échec (réseau coupé…), un message clair propose de réessayer. Un 2e clic ne lance rien de plus.
+ */
+export async function installAppUpdate() {
+  if (installing) return;
+  installing = true;
+  const id = toast("info", t("Téléchargement de la mise à jour…"), undefined, { sticky: true });
+  let stop: (() => void) | undefined;
+  try {
+    stop = await listen<{ percent: number | null }>("update-progress", (e) => {
+      if (typeof e.payload?.percent === "number") setToastText(id, t("Téléchargement de la mise à jour… {p} %", { p: e.payload.percent }));
+    }).catch(() => undefined);
+    await api.updaterInstall(); // en cas de réussite, Typhive redémarre et on n'arrive jamais ici
+    dismissToast(id);
+    toast("success", "Typhive est à jour");
+  } catch (e) {
+    dismissToast(id);
+    toast("error", errMsg(e), { label: "Réessayer", run: () => void installAppUpdate() }, { sticky: true });
+  } finally {
+    installing = false;
+    stop?.();
+  }
 }
 
 export async function openLog() {
   const path = useStore.getState().info?.log_path;
   if (!path) return toast("info", "Le journal n'est pas disponible.");
   await guard(() => revealItemInDir(path));
+}
+
+/**
+ * « Ouvrir l'emplacement » : l'Explorateur de fichiers s'ouvre sur le dossier qui contient le projet, avec le
+ * projet sélectionné (cloné depuis GitHub ou non). Dossier déplacé ou supprimé : un message clair.
+ */
+export async function revealFolder(root: string) {
+  try {
+    await revealItemInDir(root);
+  } catch {
+    toast("error", t("Le dossier « {root} » est introuvable : il a peut-être été déplacé ou supprimé.", { root }));
+  }
 }
 
 export const SUPPORT_EMAIL = "amaury.wailliez@gmail.com";

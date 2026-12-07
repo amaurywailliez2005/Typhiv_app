@@ -80,7 +80,8 @@ async function freshApp(files: Record<string, string>) {
   return { actions, store, disk: d };
 }
 
-describe("fermer la fenêtre (à neuf)", () => {
+// Chaque test recharge toute l'application : plus de 5 s quand toute la suite tourne en même temps sur la machine.
+describe("fermer la fenêtre (à neuf)", { timeout: 30_000 }, () => {
   it("rien à enregistrer ni à envoyer : la fenêtre se ferme tout de suite, sans question", async () => {
     const { actions, store } = await freshApp({ "main.typ": "= Fin\n" });
     let asked = false;

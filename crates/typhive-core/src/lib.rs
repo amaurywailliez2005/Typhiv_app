@@ -15,10 +15,12 @@ pub mod github;
 pub mod journal;
 pub mod project;
 pub mod spell;
+pub mod team;
 pub mod templates;
 pub mod store;
 pub mod tools;
 pub mod universe;
+pub mod update;
 pub mod world;
 
 pub use error::{Error, Result};

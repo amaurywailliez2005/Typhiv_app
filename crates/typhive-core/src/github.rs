@@ -48,6 +48,110 @@ pub struct Repo {
     /// Propriétaire (personne ou organisation), tel que GitHub le décrit.
     #[serde(default)]
     pub owner: Option<RepoOwner>,
+    /// Dernier envoi de versions (date ISO), pour trier les projets d'une équipe.
+    #[serde(default)]
+    pub pushed_at: Option<String>,
+    /// Droits de la personne connectée sur ce dépôt.
+    #[serde(default)]
+    pub permissions: Option<RepoPermissions>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct RepoPermissions {
+    #[serde(default)]
+    pub admin: bool,
+    #[serde(default)]
+    pub push: bool,
+    #[serde(default)]
+    pub pull: bool,
+}
+
+/// Organisation GitHub (une « équipe » dans Typhive).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Org {
+    pub login: String,
+    #[serde(default)]
+    pub avatar_url: String,
+}
+
+/// Sous-équipe GitHub (« team » d'une organisation), telle que GitHub la décrit.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct GhTeam {
+    pub id: u64,
+    pub name: String,
+    pub slug: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub parent: Option<GhTeamParent>,
+    #[serde(default)]
+    pub organization: Option<Org>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct GhTeamParent {
+    pub slug: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// Sujet de discussion (une « issue » GitHub).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Topic {
+    pub number: u64,
+    pub title: String,
+    /// Premier message du sujet.
+    #[serde(default)]
+    pub body: String,
+    pub author: String,
+    pub created: String,
+    /// Dernière activité (nouvelle réponse, clôture…).
+    pub updated: String,
+    /// Nombre de réponses.
+    #[serde(default)]
+    pub replies: u64,
+    pub open: bool,
+}
+
+/// Réponse dans un sujet de discussion.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Message {
+    pub id: u64,
+    pub author: String,
+    pub body: String,
+    pub created: String,
+}
+
+fn topic_from(i: &serde_json::Value) -> Option<Topic> {
+    Some(Topic {
+        number: i["number"].as_u64()?,
+        title: i["title"].as_str()?.to_string(),
+        body: i["body"].as_str().unwrap_or_default().to_string(),
+        author: i["user"]["login"].as_str().unwrap_or("?").to_string(),
+        created: i["created_at"].as_str().unwrap_or_default().to_string(),
+        updated: i["updated_at"].as_str().unwrap_or_default().to_string(),
+        replies: i["comments"].as_u64().unwrap_or(0),
+        open: i["state"].as_str() != Some("closed"),
+    })
+}
+
+fn message_from(c: &serde_json::Value) -> Option<Message> {
+    Some(Message {
+        id: c["id"].as_u64()?,
+        author: c["user"]["login"].as_str().unwrap_or("?").to_string(),
+        body: c["body"].as_str().unwrap_or_default().to_string(),
+        created: c["created_at"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Résultat d'une écriture de fichier par l'API GitHub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutOutcome {
+    Written,
+    /// Quelqu'un a modifié le fichier entre la lecture et l'écriture : relire puis recommencer.
+    Conflict,
+    /// Le dépôt n'existe pas (encore).
+    NoRepo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -216,6 +320,213 @@ impl GitHub {
 
     pub async fn list_repos(&self) -> Result<Vec<Repo>> {
         self.get_all("/user/repos?sort=updated&affiliation=owner,collaborator,organization_member").await
+    }
+
+    /// Organisations dont la personne connectée est membre.
+    pub async fn list_orgs(&self) -> Result<Vec<Org>> {
+        self.get_all("/user/orgs").await
+    }
+
+    /// Dépôts accessibles parce qu'on est membre d'une organisation (avec nos droits sur chacun).
+    pub async fn org_member_repos(&self) -> Result<Vec<Repo>> {
+        self.get_all("/user/repos?sort=pushed&affiliation=organization_member").await
+    }
+
+    /// Crée un dépôt appartenant à une organisation (une équipe).
+    pub async fn create_org_repo(&self, org: &str, name: &str, private: bool, description: &str, auto_init: bool) -> Result<Repo> {
+        self.create_team_repo(org, name, private, description, auto_init, None).await
+    }
+
+    /// Comme `create_org_repo`, en donnant tout de suite accès à une sous-équipe (`team_id`, en lecture : voir `grant_team`
+    /// pour l'écriture).
+    pub async fn create_team_repo(&self, org: &str, name: &str, private: bool, description: &str, auto_init: bool, team_id: Option<u64>) -> Result<Repo> {
+        safe_name(org, "Équipe")?;
+        safe_name(name, "Nom de dépôt")?;
+        let mut body = serde_json::json!({ "name": name, "private": private, "description": description, "auto_init": auto_init, "has_issues": true });
+        if let Some(id) = team_id {
+            body["team_id"] = serde_json::json!(id);
+        }
+        let r = self.req(reqwest::Method::POST, &format!("/orgs/{org}/repos")).json(&body).send().await?;
+        if r.status().as_u16() == 403 {
+            return Err(Error::GitHub(format!(
+                "GitHub refuse de créer un projet dans l'équipe « {org} » : un administrateur de l'équipe doit autoriser les membres à créer des dépôts, ou Typhive doit être autorisé pour cette équipe."
+            )));
+        }
+        Ok(check(r).await?.json().await?)
+    }
+
+    /// Lit un fichier texte d'un dépôt : `None` si le fichier (ou le dépôt) n'existe pas. Renvoie aussi son empreinte (`sha`),
+    /// nécessaire pour le réécrire sans écraser une modification faite entre-temps par quelqu'un d'autre.
+    pub async fn get_file(&self, owner: &str, repo: &str, path: &str) -> Result<Option<(String, String)>> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        safe_name(path, "Fichier")?;
+        let r = self.req(reqwest::Method::GET, &format!("/repos/{owner}/{repo}/contents/{path}")).send().await?;
+        if r.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let v: serde_json::Value = check(r).await?.json().await?;
+        let sha = v["sha"].as_str().unwrap_or_default().to_string();
+        let b64: String = v["content"].as_str().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).collect();
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|_| Error::GitHub(format!("Fichier « {path} » illisible (réponse GitHub inattendue).")))?;
+        let text = String::from_utf8(bytes).map_err(|_| Error::GitHub(format!("Fichier « {path} » : ce n'est pas du texte.")))?;
+        Ok(Some((text, sha)))
+    }
+
+    /// Écrit (crée ou remplace) un fichier texte d'un dépôt, en une version. `sha` = empreinte lue juste avant
+    /// (`None` pour un nouveau fichier) : si le fichier a changé depuis, rien n'est écrit et on obtient `Conflict`.
+    pub async fn put_file(&self, owner: &str, repo: &str, path: &str, text: &str, sha: Option<&str>, message: &str) -> Result<PutOutcome> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        safe_name(path, "Fichier")?;
+        use base64::Engine;
+        let mut body = serde_json::json!({ "message": message, "content": base64::engine::general_purpose::STANDARD.encode(text) });
+        if let Some(s) = sha {
+            body["sha"] = serde_json::Value::String(s.to_string());
+        }
+        let r = self.req(reqwest::Method::PUT, &format!("/repos/{owner}/{repo}/contents/{path}")).json(&body).send().await?;
+        match r.status().as_u16() {
+            404 => return Ok(PutOutcome::NoRepo),
+            409 => return Ok(PutOutcome::Conflict),
+            422 => {
+                // « sha wasn't supplied » / « does not match » : le fichier a été créé ou modifié entre-temps.
+                let body = r.text().await.unwrap_or_default();
+                if body.to_lowercase().contains("sha") {
+                    return Ok(PutOutcome::Conflict);
+                }
+                let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                return Err(Error::GitHub(v["message"].as_str().unwrap_or("Écriture refusée par GitHub.").to_string()));
+            }
+            _ => {}
+        }
+        check(r).await?;
+        Ok(PutOutcome::Written)
+    }
+
+    // ───────────── sous-équipes (« teams » GitHub d'une organisation) ─────────────
+
+    /// Sous-équipes dont la personne connectée est membre, toutes organisations confondues (droit « read:org »).
+    pub async fn user_teams(&self) -> Result<Vec<GhTeam>> {
+        self.get_all("/user/teams").await
+    }
+
+    /// Projets auxquels une sous-équipe a accès.
+    pub async fn team_repos(&self, org: &str, slug: &str) -> Result<Vec<Repo>> {
+        safe_name(org, "Équipe")?;
+        safe_name(slug, "Sous-équipe")?;
+        self.get_all(&format!("/orgs/{org}/teams/{slug}/repos")).await
+    }
+
+    /// Identifiant d'une sous-équipe (nécessaire pour lui donner accès à un nouveau dépôt).
+    pub async fn team_id(&self, org: &str, slug: &str) -> Result<u64> {
+        safe_name(org, "Équipe")?;
+        safe_name(slug, "Sous-équipe")?;
+        let r = self.req(reqwest::Method::GET, &format!("/orgs/{org}/teams/{slug}")).send().await?;
+        let v: serde_json::Value = check(r).await?.json().await?;
+        v["id"].as_u64().ok_or_else(|| Error::GitHub(format!("Sous-équipe « {slug} » introuvable.")))
+    }
+
+    /// Donne à une sous-équipe un droit sur un dépôt (`permission` : "pull", "push"…). Il faut être administrateur du dépôt
+    /// (c'est le cas de qui vient de le créer).
+    pub async fn grant_team(&self, org: &str, slug: &str, owner: &str, repo: &str, permission: &str) -> Result<()> {
+        safe_name(org, "Équipe")?;
+        safe_name(slug, "Sous-équipe")?;
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        let r = self
+            .req(reqwest::Method::PUT, &format!("/orgs/{org}/teams/{slug}/repos/{owner}/{repo}"))
+            .json(&serde_json::json!({ "permission": permission }))
+            .send()
+            .await?;
+        check(r).await.map(|_| ())
+    }
+
+    /// Droit de base des membres sur tous les dépôts de l'organisation (« read », « write », « admin » ou « none »).
+    /// GitHub ne le montre qu'à certains comptes : `None` = inconnu.
+    pub async fn org_base_permission(&self, org: &str) -> Result<Option<String>> {
+        safe_name(org, "Équipe")?;
+        let r = self.req(reqwest::Method::GET, &format!("/orgs/{org}")).send().await?;
+        let v: serde_json::Value = check(r).await?.json().await?;
+        Ok(v["default_repository_permission"].as_str().map(String::from))
+    }
+
+    // ───────────── discussions (« issues » GitHub d'un dépôt privé de l'équipe) ─────────────
+
+    /// Sujets de discussion d'un dépôt, les plus récemment actifs en premier (ouverts et clos, 100 au plus).
+    /// `None` : le dépôt n'existe pas encore (aucun sujet).
+    pub async fn list_topics(&self, owner: &str, repo: &str) -> Result<Option<Vec<Topic>>> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        let r = self
+            .req(reqwest::Method::GET, &format!("/repos/{owner}/{repo}/issues?state=all&sort=updated&direction=desc&per_page=100"))
+            .send()
+            .await?;
+        if r.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let v: Vec<serde_json::Value> = check(r).await?.json().await?;
+        Ok(Some(v.iter().filter(|i| i.get("pull_request").is_none()).filter_map(topic_from).collect()))
+    }
+
+    /// Un sujet (pour connaître sa date de dernière activité après une réponse).
+    pub async fn get_topic(&self, owner: &str, repo: &str, number: u64) -> Result<Topic> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        let r = self.req(reqwest::Method::GET, &format!("/repos/{owner}/{repo}/issues/{number}")).send().await?;
+        let v: serde_json::Value = check(r).await?.json().await?;
+        topic_from(&v).ok_or_else(|| Error::GitHub("Réponse GitHub inattendue.".into()))
+    }
+
+    /// Réponses d'un sujet, dans l'ordre.
+    pub async fn topic_replies(&self, owner: &str, repo: &str, number: u64) -> Result<Vec<Message>> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        let v: Vec<serde_json::Value> = self.get_all(&format!("/repos/{owner}/{repo}/issues/{number}/comments")).await?;
+        Ok(v.iter().filter_map(message_from).collect())
+    }
+
+    /// Ouvre un sujet. `None` : le dépôt n'existe pas encore.
+    pub async fn create_topic(&self, owner: &str, repo: &str, title: &str, body: &str) -> Result<Option<Topic>> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        let r = self
+            .req(reqwest::Method::POST, &format!("/repos/{owner}/{repo}/issues"))
+            .json(&serde_json::json!({ "title": title, "body": body }))
+            .send()
+            .await?;
+        if r.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let v: serde_json::Value = check(r).await?.json().await?;
+        Ok(topic_from(&v))
+    }
+
+    pub async fn reply_topic(&self, owner: &str, repo: &str, number: u64, body: &str) -> Result<Message> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        let r = self
+            .req(reqwest::Method::POST, &format!("/repos/{owner}/{repo}/issues/{number}/comments"))
+            .json(&serde_json::json!({ "body": body }))
+            .send()
+            .await?;
+        let v: serde_json::Value = check(r).await?.json().await?;
+        message_from(&v).ok_or_else(|| Error::GitHub("Réponse GitHub inattendue.".into()))
+    }
+
+    /// Clôt (ou rouvre) un sujet.
+    pub async fn set_topic_open(&self, owner: &str, repo: &str, number: u64, open: bool) -> Result<Topic> {
+        safe_name(owner, "Propriétaire")?;
+        safe_name(repo, "Dépôt")?;
+        let r = self
+            .req(reqwest::Method::PATCH, &format!("/repos/{owner}/{repo}/issues/{number}"))
+            .json(&serde_json::json!({ "state": if open { "open" } else { "closed" } }))
+            .send()
+            .await?;
+        let v: serde_json::Value = check(r).await?.json().await?;
+        topic_from(&v).ok_or_else(|| Error::GitHub("Réponse GitHub inattendue.".into()))
     }
 
     pub async fn get_repo(&self, owner: &str, repo: &str) -> Result<Repo> {
@@ -421,7 +732,7 @@ pub async fn device_start(client_id: &str, web: &str, delete_access: bool) -> Re
     let r = client()
         .post(format!("{web}/login/device/code"))
         .header("Accept", "application/json")
-        .form(&[("client_id", client_id), ("scope", if delete_access { "repo delete_repo read:user user:email" } else { "repo read:user user:email" })])
+        .form(&[("client_id", client_id), ("scope", if delete_access { "repo delete_repo read:org read:user user:email" } else { "repo read:org read:user user:email" })])
         .send()
         .await?;
     let v: serde_json::Value = check(r).await?.json().await?;

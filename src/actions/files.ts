@@ -3,7 +3,7 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, errMsg } from "../api";
 import { editors } from "../lib/bridge";
-import { isTypst } from "../lib/tree";
+import { basename, isTypst, keepExtension } from "../lib/tree";
 import { pathFrom } from "../lib/relpath";
 import { makeSerial } from "../lib/serial";
 import { t } from "../i18n";
@@ -15,6 +15,8 @@ import { refreshTree } from "./projects";
 import { requestCompile } from "./compile";
 import { refreshGit } from "./git";
 import { loadClaims } from "./claims";
+import { followPinnedRename, forgetPinnedEntry } from "./pinned";
+import { checkMentions } from "./mentions";
 import { loadProjectSnippets } from "./snippets";
 
 // ───────────────────────── fichiers et onglets ─────────────────────────
@@ -128,6 +130,7 @@ function scheduleGitRefresh(root: string) {
 export async function reloadAll(root: string) {
   await refreshTree(root);
   void loadClaims(root);
+  void checkMentions(root); // un collègue a pu vous viser dans un commentaire
   // Dictionnaire et snippets du projet : partagés par Git, un collègue a pu en ajouter.
   void loadProjectWords(root);
   void loadProjectSnippets(root);
@@ -200,8 +203,13 @@ export async function renameEntry(root: string, path: string) {
     initial: path,
     confirm: "Renommer",
   });
-  const target = to?.trim().replace(/^\/+|\/+$/g, "");
-  if (!target || target === path) return;
+  const typed = to?.trim().replace(/^\/+|\/+$/g, "");
+  if (!typed) return;
+  const isDir = getProject(root)?.tree.some((e) => e.path === path && e.is_dir) ?? false;
+  const target = keepExtension(path, typed, isDir);
+  if (target === path && typed === path) return;
+  if (target !== typed) toast("info", t("L'extension a été gardée : « {f} ». Sans elle, Typhive ne reconnaîtrait plus le fichier.", { f: basename(target) }));
+  if (target === path) return;
   if (renameLosesInstructions(path, target)) return toast("error", "Gardez le nom « consignes-ia.md » : sous un autre nom, l'IA ne retrouverait plus vos consignes. Vous pouvez en revanche le déplacer dans n'importe quel dossier.");
   await doRename(root, path, target);
 }
@@ -225,6 +233,7 @@ async function doRename(root: string, path: string, target: string, undo = true)
     return { tabs: p.tabs.map(map), active: p.active ? map(p.active) : null, buffers: remap(p.buffers), saved: remap(p.saved), rev: remap(p.rev), selectedDir: map(p.selectedDir), main: p.main ? map(p.main) : p.main };
   });
   await followSpellOffRename(root, path, target);
+  await followPinnedRename(root, path, target);
   await reloadAll(root);
   const msg = changed.length ? `Déplacé · références mises à jour dans ${changed.length} fichier(s)` : "Déplacé";
   if (undo) toast("success", msg, { label: "Annuler", run: () => void doRename(root, target, path, false) });
@@ -256,6 +265,7 @@ export async function deleteEntry(root: string, path: string) {
   if (!ok) return;
   if (!(await guard(async () => { await api.deleteEntry(root, path); return true; }))) return;
   forgetEntry(root, path);
+  await forgetPinnedEntry(root, path);
   await reloadAll(root);
 }
 
@@ -267,7 +277,7 @@ export async function removeEntries(root: string, paths: string[]): Promise<stri
   for (const path of paths) {
     if (deletesInstructions(path, files)) { toast("error", "Le fichier des consignes de l'IA ne peut pas être supprimé (vous pouvez le déplacer ou le renommer : l'IA le retrouve partout). Pour ne plus l'utiliser, videz-le."); continue; }
     if (path === main) { toast("error", "C'est le fichier principal : désignez-en un autre (★) avant de le supprimer."); continue; }
-    try { await api.deleteEntry(root, path); done.push(path); forgetEntry(root, path); }
+    try { await api.deleteEntry(root, path); done.push(path); forgetEntry(root, path); await forgetPinnedEntry(root, path); }
     catch (e) { toast("error", `${path} : ${errMsg(e)}`); }
   }
   if (done.length) await reloadAll(root);

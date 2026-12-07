@@ -18,6 +18,7 @@ import { refreshGit } from "./git";
 import { syncNow } from "./auto";
 import { switchAccount } from "./github";
 import { loadClaims } from "./claims";
+import { checkMentions } from "./mentions";
 import { loadProjectSnippets } from "./snippets";
 
 // ───────────────────────── projets ─────────────────────────
@@ -68,6 +69,7 @@ export async function openProjectAt(root: string, pane?: number, opts?: { rememb
   }
   void refreshGit(root);
   void loadClaims(root);
+  void checkMentions(root); // commentaires « // @vous : … » arrivés depuis la dernière fois
   void loadTemplateFlag(root);
   api.getSettings().then((settings) => useStore.setState({ settings })).catch(() => {});
 }

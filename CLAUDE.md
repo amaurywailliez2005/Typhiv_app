@@ -49,6 +49,9 @@ Dis toujours honnêtement ce qui n'a PAS été testé sur un vrai Windows ou un 
   `cmd_git::git_status`) ; logique de l'interface dans `src/actions/*.ts` (`src/actions.ts` = sommaire). Voir DEVELOPPEMENT.md.
 - Catalogue des modèles officiels (Typst Universe) : format et adresses écrits de mémoire, jamais testés contre le vrai
   réseau ; en cas de souci, voir `crates/typhive-core/src/universe.rs` (`parse_index`, `thumb`, `archive`).
+- Espace « Équipe » (organisations GitHub, rappels dans `<équipe>/typhive-equipe/rappels.json`) : jamais testé contre un vrai GitHub ;
+  une organisation qui restreint les applications tierces cache ses dépôts privés à Typhive tant qu'un administrateur ne l'a pas autorisé.
+  Sous-équipes (teams GitHub, dépôt `typhive-equipe-<sous-équipe>`) et discussions (issues de ces dépôts) : jamais testées contre un vrai GitHub non plus.
 - Réservations « ✋ je travaille dessus » : branche Git `typhive-claims`, jamais testée contre un vrai GitHub
   (une protection de branche pourrait en interdire la création).
 

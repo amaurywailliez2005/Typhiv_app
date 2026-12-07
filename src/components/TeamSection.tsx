@@ -1,0 +1,313 @@
+// Page d'accueil : une section par équipe (organisation GitHub). Dans chaque équipe, des « espaces » : toute l'équipe,
+// puis chaque sous-équipe dont on fait partie, avec leurs rappels, leurs discussions et leurs projets.
+import { useEffect, useState } from "react";
+import type { Reminder, Team, TeamRepo, Topic } from "../api";
+import { changeReminder, loadTeams, openExternal, openTeamProject, startTopic } from "../actions";
+import { currentLang, t } from "../i18n";
+import { isUnread, teamSpaces, unreadCount, type Space, type SpaceView } from "../lib/discussions";
+import { personName } from "../lib/people";
+import { dueState, shortDate, todayIso, type DueState } from "../lib/team";
+import { useStore } from "../store";
+import { Section } from "./TemplateBrowser";
+import { Avatar, Btn, cx, timeAgo } from "./ui";
+
+const CREATE_TEAM_URL = "https://github.com/account/organizations/new?plan=free";
+
+/** Toutes les équipes du compte connecté, ou l'explication pour en créer une. */
+export function TeamSections() {
+  const user = useStore((s) => s.user);
+  const data = useStore((s) => s.teams);
+  const online = useStore((s) => s.online);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (user) void loadTeams(true);
+  }, [user, online]);
+  if (!user) return null;
+  const refresh = () => { setBusy(true); void loadTeams(true).finally(() => setBusy(false)); };
+  const refreshBtn = (
+    <button className="text-[11px] text-dim hover:text-fg disabled:opacity-50" disabled={busy || !online} title="Relire les équipes, leurs projets, leurs rappels et leurs discussions sur GitHub" onClick={refresh}>
+      {busy ? "Actualisation…" : "↻ Actualiser"}
+    </button>
+  );
+  if (!data) return null;
+  if (!data.teams.length) {
+    return (
+      <Section prefKey="welcomeTeamsOpen" title="Équipes" right={refreshBtn}>
+        <div className="space-y-2 text-[12px]">
+          <p>Travaillez à plusieurs : une équipe réunit vos projets communs. Chaque membre les voit tous, sans invitation projet par projet, et l'équipe partage ses rappels et ses discussions.</p>
+          <p className="text-dim">Une équipe est une « organisation » GitHub, gratuite. Créez-la une seule fois sur GitHub (2 minutes), invitez-y vos collègues, puis revenez ici et cliquez sur « Actualiser ».</p>
+          {data.error && <p className="text-warn">{data.error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Btn kind="primary" onClick={() => void openExternal(CREATE_TEAM_URL)}>Créer une équipe sur GitHub…</Btn>
+          </div>
+          <p className="text-[11px] text-dim">Votre équipe existe mais n'apparaît pas ? Déconnectez-vous puis reconnectez-vous une fois à GitHub : Typhive demande maintenant le droit de voir vos équipes.</p>
+        </div>
+      </Section>
+    );
+  }
+  return (
+    <>
+      {data.error && (
+        <div className="rounded border border-warn/40 bg-warn/10 px-3 py-1.5 text-[12px] text-warn">
+          {online ? "Impossible de relire les équipes sur GitHub : voici la dernière liste connue." : "Hors ligne : voici la dernière liste connue des équipes."}
+        </div>
+      )}
+      {data.teams.map((team, i) => <TeamBlock key={team.login} team={team} right={i === 0 ? refreshBtn : undefined} />)}
+    </>
+  );
+}
+
+function TeamBlock({ team, right }: { team: Team; right?: React.ReactNode }) {
+  const seen = useStore((s) => s.seenTopics);
+  const [cur, setCur] = useState<string | null>(null);
+  const spaces = teamSpaces(team);
+  const space = spaces.find((s) => s.sub === cur) ?? spaces[0]!;
+  const unreadAll = spaces.reduce((n, s) => n + unreadCount(seen, s), 0);
+  return (
+    <Section prefKey={`welcomeTeam:${team.login.toLowerCase()}`} title={t("Équipe {org}", { org: team.login })} count={unreadAll || team.repos.length} right={right}>
+      <div className="space-y-4">
+        {spaces.length > 1 && (
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Espaces de l'équipe">
+            {spaces.map((s) => {
+              const n = unreadCount(seen, s);
+              return (
+                <button key={s.sub ?? ""} role="tab" aria-selected={s === space} onClick={() => setCur(s.sub)}
+                  className={cx("rounded px-2 py-0.5 text-[12px]", s === space ? "bg-acc/15 text-acc" : "text-dim hover:bg-raise hover:text-fg")}>
+                  {s.label ? <span data-no-i18n>{s.label}</span> : <span>Toute l'équipe</span>}
+                  {n > 0 && <span className="ml-1 rounded-full bg-acc px-1.5 text-[10px] text-[var(--on-acc)]" title={t("{n} discussion(s) non lue(s)", { n })}>{n}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {space.sub && <Privacy team={team} label={space.label!} />}
+        <Reminders key={`r:${space.sub ?? ""}`} space={space} />
+        <Discussions key={`d:${space.sub ?? ""}`} space={space} />
+        <Projects team={team} space={space} />
+      </div>
+    </Section>
+  );
+}
+
+/** Qui voit les rappels et discussions d'une sous-équipe : dépend du réglage « Base permissions » de l'équipe. */
+function Privacy({ team, label }: { team: Team; label: string }) {
+  const settings = () => void openExternal(`https://github.com/organizations/${team.login}/settings/member_privileges`);
+  if (team.everyone_sees_all === true) {
+    return (
+      <p className="rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[11px] text-warn">
+        Attention : dans cette équipe, tous les membres peuvent voir tous les projets (réglage « Base permissions »). Les rappels et discussions de cette sous-équipe ne sont donc pas cachés au reste de l'équipe.{" "}
+        <button className="underline" onClick={settings}>Ouvrir ce réglage</button>
+      </p>
+    );
+  }
+  return (
+    <p className="text-[11px] text-dim" data-no-i18n>
+      {team.everyone_sees_all === false
+        ? t("🔒 Visible seulement par les membres de « {sub} » et les administrateurs de l'équipe.", { sub: label })
+        : t("🔒 Visible par les membres de « {sub} » et les administrateurs de l'équipe (et par tous les membres si l'équipe donne accès à tous les projets).", { sub: label })}
+    </p>
+  );
+}
+
+function Projects({ team, space }: { team: Team; space: SpaceView }) {
+  const readOnly = space.repos.some((r) => !r.can_write);
+  return (
+    <div>
+      <div className="mb-1 flex items-center gap-2 text-[12px] font-medium">
+        {team.avatar_url && <Avatar size={18} src={team.avatar_url} name={team.login} />}
+        <span>{space.sub ? "Projets de la sous-équipe" : "Projets de l'équipe"}</span>
+        <button className="ml-auto text-[11px] text-dim hover:text-fg" title="Ouvrir la page de l'équipe sur GitHub (membres, sous-équipes, réglages)" onClick={() => void openExternal(`https://github.com/${team.login}`)}>Voir sur GitHub ↗</button>
+      </div>
+      {space.repos.length === 0 ? (
+        <div className="text-[12px] text-dim">
+          {space.sub
+            ? "Aucun projet confié à cette sous-équipe pour le moment. Créez-en un ci-dessous."
+            : "Aucun projet visible pour le moment. Créez-en un ci-dessous. Si l'équipe a déjà des projets, un administrateur doit peut-être autoriser Typhive dans les réglages de l'équipe sur GitHub (« Third-party access »)."}
+        </div>
+      ) : (
+        space.repos.map((r) => <RepoRow key={r.full_name} repo={r} />)
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Btn onClick={() => useStore.setState({ modal: { type: "welcome-new", team: team.login, ...(space.sub ? { sub: space.sub } : {}) } })}>
+          {space.sub ? "+ Nouveau projet dans la sous-équipe" : "+ Nouveau projet dans l'équipe"}
+        </Btn>
+      </div>
+      {readOnly && (
+        <p className="mt-2 text-[11px] text-dim">
+          « lecture seule » : vous pouvez lire ce projet mais pas envoyer de versions. Pour que tous les membres puissent modifier tous les projets, un administrateur règle « Base permissions » sur « Write » dans les réglages de l'équipe sur GitHub.{" "}
+          <button className="underline hover:text-fg" onClick={() => void openExternal(`https://github.com/organizations/${team.login}/settings/member_privileges`)}>Ouvrir ce réglage</button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RepoRow({ repo }: { repo: TeamRepo }) {
+  const [busy, setBusy] = useState(false);
+  const go = () => { setBusy(true); void openTeamProject(repo).finally(() => setBusy(false)); };
+  return (
+    <div className="group flex items-center gap-2 rounded hover:bg-raise">
+      <button disabled={busy} onClick={go} className="min-w-0 flex-1 px-2 py-1.5 text-left" title={repo.local_path ? t("Ouvrir (copie sur cet ordinateur : {path})", { path: repo.local_path }) : "Télécharger ce projet sur cet ordinateur, puis l'ouvrir"}>
+        <span className="font-medium" data-no-i18n>{repo.name}</span>
+        {!repo.can_write && <span className="ml-2 rounded bg-line px-1 text-[10px] text-dim">lecture seule</span>}
+        {repo.description && <span className="ml-2 text-[11px] text-dim" data-no-i18n>{repo.description}</span>}
+        {repo.pushed_at && <span className="ml-2 text-[10px] text-dim">{timeAgo(repo.pushed_at)}</span>}
+      </button>
+      <Btn kind={repo.local_path ? "plain" : "primary"} disabled={busy} onClick={go}>{busy ? "Téléchargement…" : repo.local_path ? "Ouvrir" : "Télécharger"}</Btn>
+    </div>
+  );
+}
+
+// ───────────── discussions ─────────────
+
+const openTopic = (space: Space, n: number) => useStore.setState({ modal: { type: "discussion", org: space.org, sub: space.sub, number: n } });
+
+/** Discussions de l'espace : en cours d'abord (les plus récentes en haut), les closes repliées. */
+function Discussions({ space }: { space: SpaceView }) {
+  const online = useStore((s) => s.online);
+  const seen = useStore((s) => s.seenTopics);
+  const [writing, setWriting] = useState(false);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const open = space.topics.filter((x) => x.open);
+  const closed = space.topics.filter((x) => !x.open);
+  const shown = showAll ? open : open.slice(0, 8);
+  const create = async () => {
+    if (!title.trim() || busy) return;
+    setBusy(true);
+    const topic = await startTopic(space.org, space.sub, title.trim(), body.trim());
+    setBusy(false);
+    if (topic) { setTitle(""); setBody(""); setWriting(false); openTopic(space, topic.number); }
+  };
+  return (
+    <div>
+      <div className="mb-1 flex items-center gap-2 text-[12px] font-medium">
+        <span>{space.sub ? "💬 Discussions de la sous-équipe" : "💬 Discussions de l'équipe"}</span>
+        {!writing && <button className="ml-auto text-[11px] text-dim hover:text-fg disabled:opacity-50" disabled={!online} onClick={() => setWriting(true)}>+ Nouvelle discussion</button>}
+      </div>
+      {space.topics_error && <div className="mb-1 text-[11px] text-warn" data-no-i18n>{t(space.topics_error)}</div>}
+      {!space.topics.length && !space.topics_error && !writing && (
+        <div className="text-[12px] text-dim">{space.sub ? "Aucune discussion. Posez une question ou partagez une info : seuls les membres de la sous-équipe la verront." : "Aucune discussion. Posez une question ou partagez une info : seuls les membres de l'équipe la verront."}</div>
+      )}
+      {shown.map((x) => <TopicRow key={x.number} topic={x} unread={isUnread(seen, space.org, space.sub, x)} onOpen={() => openTopic(space, x.number)} />)}
+      {open.length > shown.length && <button className="mt-1 text-[11px] text-dim hover:text-fg" onClick={() => setShowAll(true)}>{t("Voir les {n} autres", { n: open.length - shown.length })}</button>}
+      {closed.length > 0 && (
+        <button className="mt-1 block text-[11px] text-dim hover:text-fg" onClick={() => setShowClosed(!showClosed)}>
+          {showClosed ? "▾" : "▸"} {t("{n} discussion(s) close(s)", { n: closed.length })}
+        </button>
+      )}
+      {showClosed && closed.map((x) => <TopicRow key={x.number} topic={x} unread={isUnread(seen, space.org, space.sub, x)} onOpen={() => openTopic(space, x.number)} />)}
+      {writing && (
+        <form className="mt-2 space-y-1" onSubmit={(e) => { e.preventDefault(); void create(); }}>
+          <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={t("Sujet (ex. : qui relit le chapitre 3 ?)")} className="w-full px-2 py-1 text-[12px]" aria-label="Sujet de la discussion" />
+          <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} maxLength={20000} placeholder={t("Message (facultatif)")} className="w-full resize-y px-2 py-1 text-[12px]" aria-label="Message" />
+          <div className="flex justify-end gap-2">
+            <Btn type="button" kind="ghost" onClick={() => setWriting(false)}>Annuler</Btn>
+            <Btn type="submit" kind="primary" disabled={!online || !title.trim() || busy}>{busy ? "Envoi…" : "Lancer la discussion"}</Btn>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function TopicRow({ topic, unread, onOpen }: { topic: Topic; unread: boolean; onOpen: () => void }) {
+  const prefs = useStore((s) => s.settings.prefs);
+  return (
+    <button onClick={onOpen} className={cx("flex w-full items-center gap-2 rounded px-1 py-1 text-left text-[12px] hover:bg-raise", !topic.open && "opacity-60")}>
+      <span className={cx("h-2 w-2 shrink-0 rounded-full", unread ? "bg-acc" : "bg-transparent")} aria-label={unread ? t("non lu") : undefined} />
+      <span className={cx("min-w-0 flex-1 truncate", unread && "font-semibold")} data-no-i18n>{topic.title}</span>
+      <span className="shrink-0 text-[10px] text-dim" data-no-i18n>
+        {personName(prefs, `@${topic.author}`, null, topic.author)} · {topic.replies > 0 ? t("{n} réponse(s)", { n: topic.replies }) : t("aucune réponse")} · {timeAgo(topic.updated)}
+      </span>
+    </button>
+  );
+}
+
+// ───────────── rappels ─────────────
+
+const DUE_STYLE: Record<DueState, string> = { late: "bg-bad/20 text-bad", today: "bg-warn/20 text-warn", tomorrow: "bg-acc/15 text-acc", later: "bg-line text-dim", none: "" };
+
+function dueLabel(state: DueState, due: string): string {
+  if (state === "late") return t("en retard · {date}", { date: shortDate(due, currentLang()) });
+  if (state === "today") return t("aujourd'hui");
+  if (state === "tomorrow") return t("demain");
+  return shortDate(due, currentLang());
+}
+
+/** Rappels internes à l'espace : visibles seulement par ses membres (dépôt privé de l'équipe ou de la sous-équipe). */
+function Reminders({ space }: { space: SpaceView }) {
+  const online = useStore((s) => s.online);
+  const [text, setText] = useState("");
+  const [due, setDue] = useState("");
+  const [project, setProject] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [showDone, setShowDone] = useState(false);
+  const today = todayIso();
+  const open = space.reminders.filter((r) => !r.done_by);
+  const done = space.reminders.filter((r) => r.done_by);
+  const add = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    const ok = await changeReminder(space.org, space.sub, { kind: "add", text: text.trim(), due: due || null, project: project || null });
+    setBusy(false);
+    if (ok) { setText(""); setDue(""); setProject(""); }
+  };
+  return (
+    <div>
+      <div className="mb-1 text-[12px] font-medium">{space.sub ? "📌 Rappels de la sous-équipe" : "📌 Rappels de l'équipe"}</div>
+      {space.reminders_error && <div className="mb-1 text-[11px] text-warn" data-no-i18n>{t(space.reminders_error)}</div>}
+      {open.length === 0 && !space.reminders_error && (
+        <div className="text-[12px] text-dim">{space.sub ? "Aucun rappel. Ajoutez une échéance ou une chose à ne pas oublier : seuls les membres de la sous-équipe la verront." : "Aucun rappel. Ajoutez une échéance ou une chose à ne pas oublier : seuls les membres de l'équipe la verront."}</div>
+      )}
+      {open.map((r) => <ReminderRow key={r.id} space={space} r={r} today={today} />)}
+      {done.length > 0 && (
+        <button className="mt-1 text-[11px] text-dim hover:text-fg" onClick={() => setShowDone(!showDone)}>
+          {showDone ? "▾" : "▸"} {t("{n} rappel(s) fait(s)", { n: done.length })}
+        </button>
+      )}
+      {showDone && done.map((r) => <ReminderRow key={r.id} space={space} r={r} today={today} />)}
+      <form className="mt-2 flex flex-wrap items-center gap-1" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder={t("Nouveau rappel (ex. : rendre le chapitre 2)")} className="min-w-[180px] flex-1 px-2 py-1 text-[12px]" disabled={!online} aria-label="Nouveau rappel" />
+        <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className="px-1 py-1 text-[12px]" disabled={!online} aria-label="Échéance (facultatif)" title="Échéance (facultatif)" />
+        {space.repos.length > 0 && (
+          <select value={project} onChange={(e) => setProject(e.target.value)} className="max-w-[150px] px-1 py-1 text-[12px]" disabled={!online} aria-label="Projet concerné (facultatif)">
+            <option value="">Tous les projets</option>
+            {space.repos.map((r) => <option key={r.name} value={r.name} data-no-i18n>{r.name}</option>)}
+          </select>
+        )}
+        <Btn type="submit" kind="primary" disabled={!online || !text.trim() || busy}>{busy ? "Ajout…" : "Ajouter"}</Btn>
+      </form>
+      {!online && <div className="mt-1 text-[11px] text-dim">Hors ligne : les rappels et les discussions sont visibles, mais il faut internet pour en ajouter ou les modifier.</div>}
+    </div>
+  );
+}
+
+function ReminderRow({ space, r, today }: { space: SpaceView; r: Reminder; today: string }) {
+  const online = useStore((s) => s.online);
+  const prefs = useStore((s) => s.settings.prefs);
+  const [busy, setBusy] = useState(false);
+  const isDone = !!r.done_by;
+  const state = dueState(r.due, today);
+  const run = async (f: () => Promise<boolean>) => { setBusy(true); await f(); setBusy(false); };
+  const nick = (login: string) => personName(prefs, `@${login}`, null, login);
+  return (
+    <div className={cx("group flex items-start gap-2 rounded px-1 py-1 hover:bg-raise", isDone && "opacity-60")}>
+      <input type="checkbox" className="mt-0.5" checked={isDone} disabled={!online || busy} aria-label={isDone ? "Marquer comme à faire" : "Marquer comme fait"}
+        onChange={(e) => void run(() => changeReminder(space.org, space.sub, { kind: "set_done", id: r.id, done: e.target.checked }))} />
+      <div className="min-w-0 flex-1 text-[12px]">
+        <span className={cx("break-words [overflow-wrap:anywhere]", isDone && "line-through")} data-no-i18n>{r.text}</span>
+        {r.due && !isDone && <span className={cx("ml-2 whitespace-nowrap rounded px-1 text-[10px]", DUE_STYLE[state])}>{dueLabel(state, r.due)}</span>}
+        {r.project && <span className="ml-2 rounded bg-line px-1 text-[10px] text-dim" data-no-i18n>{r.project}</span>}
+        <div className="text-[10px] text-dim" data-no-i18n>
+          {isDone ? t("fait par {who}", { who: nick(r.done_by!) }) : t("ajouté par {who}", { who: nick(r.author) })}
+        </div>
+      </div>
+      <button className="px-1 text-dim opacity-0 hover:text-bad group-hover:opacity-100 focus:opacity-100 disabled:opacity-30" disabled={!online || busy} title={space.sub ? "Supprimer ce rappel pour toute la sous-équipe" : "Supprimer ce rappel pour toute l'équipe"} aria-label="Supprimer ce rappel"
+        onClick={() => void run(() => changeReminder(space.org, space.sub, { kind: "delete", id: r.id }))}>✕</button>
+    </div>
+  );
+}

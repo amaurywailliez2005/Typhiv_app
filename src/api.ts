@@ -96,6 +96,27 @@ export interface Repo { name: string; full_name: string; private: boolean; html_
 export interface Collaborator { login: string; avatar_url: string; role: "read" | "write" | "admin"; pending: boolean; invitation_id: number | null }
 export interface RepoInfo { owner: string; name: string; private: boolean; html_url: string; personal?: boolean }
 export interface Published { repo: Repo; pushed: boolean; note: string | null }
+/** Rappel interne à une équipe (fichier rappels.json du dépôt privé « typhive-equipe » de l'équipe). */
+export interface Reminder { id: string; text: string; due: string | null; project: string | null; author: string; created: string; done_by: string | null; done_at: string | null }
+/** Projet d'une équipe (dépôt d'une organisation GitHub). `local_path` : copie déjà présente sur cet ordinateur. */
+export interface TeamRepo { name: string; full_name: string; private: boolean; html_url: string; clone_url: string; description: string | null; pushed_at: string | null; can_write: boolean; local_path: string | null }
+/** Sujet de discussion d'un espace (une « issue » du dépôt privé de l'équipe ou de la sous-équipe). */
+export interface Topic { number: number; title: string; body: string; author: string; created: string; updated: string; replies: number; open: boolean }
+export interface Message { id: number; author: string; body: string; created: string }
+export interface ReplyOut { message: Message; topic: Topic }
+/** Sous-équipe (« team » GitHub) : `repos` = projets auxquels elle a accès (« equipe/projet »). */
+export interface SubTeam { slug: string; name: string; description: string | null; parent: string | null; repos: string[]; reminders: Reminder[]; reminders_error: string | null; topics: Topic[]; topics_error: string | null }
+export interface Team {
+  login: string; avatar_url: string; repos: TeamRepo[]; reminders: Reminder[]; reminders_error: string | null;
+  topics: Topic[]; topics_error: string | null; subteams: SubTeam[];
+  /** Tous les membres voient-ils tous les projets ? `null` : GitHub ne le dit pas à ce compte. */
+  everyone_sees_all: boolean | null;
+}
+export interface TeamsOut { teams: Team[]; fetched_at: string | null; error: string | null }
+export type ReminderOp =
+  | { kind: "add"; text: string; due: string | null; project: string | null }
+  | { kind: "set_done"; id: string; done: boolean }
+  | { kind: "delete"; id: string };
 export interface LoginEvent { status: "done" | "expired" | "cancelled" | "error"; user: GhUser | null; error: string | null }
 export interface Blob { mime: string; data: string }
 export interface SearchOptions { query: string; case_sensitive: boolean; only: string[] }
@@ -244,8 +265,17 @@ export const api = {
   githubLogout: (login?: string) => c<AccountsOut>("github_logout", { login: login ?? null }),
   githubAccounts: () => c<AccountsOut>("github_accounts"),
   githubSwitch: (login: string) => c<GhUser | null>("github_switch", { login }),
-  githubPublish: (rootPath: string, name: string, isPrivate: boolean, description: string) =>
-    c<Published>("github_publish", { rootPath, name, private: isPrivate, description }),
+  /** `owner` : une équipe (organisation GitHub) ; absent = le compte personnel. `team` : une sous-équipe qui reçoit le droit d'écrire. */
+  githubPublish: (rootPath: string, name: string, isPrivate: boolean, description: string, owner?: string | null, team?: string | null) =>
+    c<Published>("github_publish", { rootPath, name, private: isPrivate, description, owner: owner ?? null, team: team ?? null }),
+  teamList: (refresh: boolean) => c<TeamsOut>("team_list", { refresh }),
+  teamClone: (cloneUrl: string, name: string) => c<string>("team_clone", { cloneUrl, name }),
+  /** `sub` : une sous-équipe (son identifiant GitHub) ; `null` = toute l'équipe. */
+  teamReminder: (org: string, sub: string | null, op: ReminderOp) => c<Reminder[]>("team_reminder", { org, sub, op }),
+  teamTopicNew: (org: string, sub: string | null, title: string, body: string) => c<Topic>("team_topic_new", { org, sub, title, body }),
+  teamMessages: (org: string, sub: string | null, number: number, refresh: boolean) => c<Message[]>("team_messages", { org, sub, number, refresh }),
+  teamReply: (org: string, sub: string | null, number: number, body: string) => c<ReplyOut>("team_reply", { org, sub, number, body }),
+  teamTopicOpen: (org: string, sub: string | null, number: number, open: boolean) => c<Topic>("team_topic_open", { org, sub, number, open }),
   githubListRepos: () => c<Repo[]>("github_list_repos"),
   githubClone: (cloneUrl: string, parent: string) => c<string>("github_clone", { cloneUrl, parent }),
   githubRepoInfo: (rootPath: string) => c<RepoInfo | null>("github_repo_info", { rootPath }),

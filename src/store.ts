@@ -1,12 +1,12 @@
 import { create } from "zustand";
 import { api } from "./api";
 import type { Fault, SpellLang } from "./lib/spell";
-import type { AppInfo, Commit, Diag, Entry, GhUser, GitStatus, PreviewHit, Segment, Settings, Snippet, TypstUpdate } from "./api";
+import type { AppInfo, Commit, Diag, Entry, GhUser, GitStatus, PreviewHit, Segment, Settings, Snippet, TeamsOut, TypstUpdate } from "./api";
 
 export type View = "both" | "code" | "preview";
 export interface Notice {
   id: string;
-  kind: "invitation" | "commits" | "claim";
+  kind: "invitation" | "commits" | "claim" | "reminder" | "topic" | "mention";
   title: string;
   detail: string;
   time: string;
@@ -14,8 +14,16 @@ export interface Notice {
   invitation?: { id: number; repo: string; clone_url: string };
   /** nouvelles versions ou réservation : dossier concerné */
   root?: string;
-  /** réservation : fichier concerné */
+  /** réservation ou commentaire qui vous vise : fichier concerné */
   path?: string;
+  /** commentaire qui vous vise : ligne */
+  line?: number;
+  /** rappel ou discussion d'équipe : équipe, sous-équipe (absente = toute l'équipe), rappel */
+  org?: string;
+  sub?: string | null;
+  reminderId?: string;
+  /** discussion : numéro du sujet et date d'activité annoncée */
+  topic?: { number: number; updated: string };
 }
 
 export type Panel = "files" | "search" | "git" | "snippets" | "symbols" | "refs" | "comments" | "spell" | "outline" | "share" | "format" | "ai";
@@ -62,7 +70,11 @@ export interface Project {
   collapsed: string[];
 }
 
-export interface Toast { id: number; kind: "info" | "error" | "success"; text: string; details?: string; action?: { label: string; run: () => void } }
+export interface Toast {
+  id: number; kind: "info" | "error" | "success"; text: string; details?: string; action?: { label: string; run: () => void };
+  /** Reste affiché jusqu'à ce qu'on le ferme (mise à jour proposée, téléchargement en cours…). */
+  sticky?: boolean;
+}
 
 export type Modal =
   | { type: "prompt"; title: string; label: string; initial: string; confirm: string; resolve: (v: string | null) => void }
@@ -72,7 +84,7 @@ export type Modal =
   | { type: "login"; deleteAccess?: boolean; thenDelete?: string }
   /** pendingDelete : rouvre la confirmation de suppression de ce dépôt (après l’autorisation) */
   | { type: "git-manage"; pendingDelete?: string }
-  | { type: "welcome-new"; tpl?: string }
+  | { type: "welcome-new"; tpl?: string; team?: string; sub?: string }
   | { type: "clone"; url?: string }
   | { type: "identity"; then?: () => void }
   | { type: "diff"; root: string; path: string; staged: boolean }
@@ -86,7 +98,8 @@ export type Modal =
   | { type: "clean-comments"; root: string }
   | { type: "paste-image"; root: string; file: string; mime: string; base64: string; url: string; dims: { w: number; h: number } | null }
   | { type: "tag"; root: string; commit: string }
-  | { type: "publish"; root: string };
+  | { type: "publish"; root: string; owner?: string; sub?: string }
+  | { type: "discussion"; org: string; sub: string | null; number: number };
 
 interface State {
   ready: boolean;
@@ -103,6 +116,10 @@ interface State {
   /** Notifications (invitations reçues, nouvelles versions de collaborateurs). */
   notices: Notice[];
   noticesOpen: boolean;
+  /** Équipes (organisations GitHub) du compte connecté, avec leurs projets et leurs rappels ; null = pas encore lues. */
+  teams: TeamsOut | null;
+  /** Discussions déjà lues (voir lib/discussions.ts), gardées sur l'ordinateur pour chaque compte. */
+  seenTopics: Record<string, string>;
   /** visite guidée : index de l'étape, null = fermée */
   tour: number | null;
   /** Menu de correction ouvert sur un mot souligné. */
@@ -150,6 +167,8 @@ export const useStore = create<State>(() => ({
   spellRev: 0,
   notices: [],
   noticesOpen: false,
+  teams: null,
+  seenTopics: {},
   tour: null,
   spellMenu: null,
   grammarFaults: {},
@@ -218,7 +237,7 @@ export const dirtyPaths = (p: Project) => Object.keys(p.buffers).filter((f) => i
 
 let toastId = 1;
 /** Les messages d'erreur du cœur ont la forme « message clair \n--\n détail technique ». */
-export function toast(kind: Toast["kind"], raw: string, action?: Toast["action"]) {
+export function toast(kind: Toast["kind"], raw: string, action?: Toast["action"], opts?: { sticky?: boolean }): number {
   const [text, ...rest] = raw.split("\n--\n");
   const details = rest.join("\n--\n") || undefined;
   // Une erreur d'identification propose directement de se reconnecter.
@@ -227,8 +246,18 @@ export function toast(kind: Toast["kind"], raw: string, action?: Toast["action"]
   }
   if (kind === "error") void api.logEvent("ERREUR", raw);
   const id = toastId++;
-  useStore.setState((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text, details, action }] }));
-  scheduleToast(id, TOAST_MS);
+  const sticky = opts?.sticky === true;
+  // Au plus 4 messages : les plus anciens partent, sauf ceux qui doivent rester affichés.
+  useStore.setState((s) => {
+    const recent = new Set(s.toasts.slice(-3).map((x) => x.id));
+    return { toasts: [...s.toasts.filter((x) => x.sticky || recent.has(x.id)), { id, kind, text, details, action, sticky }] };
+  });
+  if (!sticky) scheduleToast(id, TOAST_MS);
+  return id;
+}
+/** Change le texte d'un message affiché (avancement d'un téléchargement). */
+export function setToastText(id: number, text: string) {
+  useStore.setState((s) => ({ toasts: s.toasts.map((x) => (x.id === id ? { ...x, text } : x)) }));
 }
 /** Tout message disparaît seul après 5 secondes (il reste dans le journal) ; le survol le garde affiché. */
 export const TOAST_MS = 5000;
@@ -238,7 +267,7 @@ function scheduleToast(id: number, ms: number) {
   toastTimers.set(id, setTimeout(() => dismissToast(id), ms));
 }
 export const holdToast = (id: number) => { clearTimeout(toastTimers.get(id)); toastTimers.delete(id); };
-export const releaseToast = (id: number) => scheduleToast(id, 2000);
+export const releaseToast = (id: number) => { if (!useStore.getState().toasts.find((x) => x.id === id)?.sticky) scheduleToast(id, 2000); };
 export const dismissToast = (id: number) => {
   holdToast(id);
   useStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));

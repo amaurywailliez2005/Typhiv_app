@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from "react";
-import { imageCode, pathFromActive, toggleClaim, isMyClaim, claimWho, deleteEntry, importWithDialog, moveEntry, newFile, newFolder, openFile, renameEntry, setMainFile } from "../actions";
+import { imageCode, pathFromActive, togglePinFile, toggleClaim, isMyClaim, claimWho, deleteEntry, importWithDialog, moveEntry, newFile, newFolder, openFile, renameEntry, setMainFile } from "../actions";
 import { editors } from "../lib/bridge";
 import { isSpellOff, spellOffList } from "../lib/spell-scope";
 import { setSpellOff } from "../spell-actions";
 import { buildTree, flatten } from "../lib/tree";
 import { isDirty, updateProject, useStore, type Project } from "../store";
 import { Btn, cx } from "../components/ui";
+import { PINNED_FILES_PREF, isFilePinned, pinnedFiles } from "../lib/pinned";
 
 const GLYPH: Record<string, string> = { image: "▣", pdf: "▤", bib: "❡", text: "≡", other: "·", typst: "" };
 
@@ -48,6 +49,8 @@ export function FilesPanel({ project }: { project: Project }) {
   const suppressClick = useRef(false);
 
   const claims = useStore((s) => s.claims[root]) ?? NO_CLAIMS;
+  const pinsRaw = useStore((s) => s.settings.prefs[PINNED_FILES_PREF]);
+  const pins = useMemo(() => pinnedFiles({ [PINNED_FILES_PREF]: pinsRaw }), [pinsRaw]);
   const offJoined = useStore((s) => spellOffList(s.settings.prefs, root).join("\n"));
   const spellOff = useMemo(() => offJoined.split("\n").filter(Boolean), [offJoined]);
   const toggleDir = (path: string) =>
@@ -106,6 +109,14 @@ export function FilesPanel({ project }: { project: Project }) {
                     onClick={(e) => { e.stopPropagation(); void setSpellOff(root, entry.path, entry.is_dir); }} data-no-i18n>abc</button>
                 );
               })()}
+              {!entry.is_dir && (() => {
+                const pinned = isFilePinned(pins, root, entry.path);
+                return (
+                  <button title={pinned ? "Épinglé : cliquer pour désépingler" : "Épingler : ce fichier sera dans le menu « 📌 Épinglés » (barre de gauche)"} aria-label={pinned ? "Désépingler" : "Épingler"}
+                    className={cx("text-[11px]", pinned ? "" : "opacity-0 grayscale hover:grayscale-0 group-hover:opacity-100")}
+                    onClick={(e) => { e.stopPropagation(); void togglePinFile(root, entry.path); }}>📌</button>
+                );
+              })()}
               {!entry.is_dir && <button title="Je travaille sur ce fichier : prévient vos collègues tout de suite, sans rien envoyer de votre travail" className="text-dim opacity-0 hover:text-acc group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); void toggleClaim(root, entry.path); }}>✋</button>}
               <button title="Renommer (double-clic)" className="text-dim opacity-0 hover:text-acc group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); void renameEntry(root, entry.path); }}>✎</button>
               <button title="Supprimer" className="text-dim opacity-0 hover:text-bad group-hover:opacity-100" onClick={(e) => { e.stopPropagation(); void deleteEntry(root, entry.path); }}>✕</button>
@@ -118,7 +129,7 @@ export function FilesPanel({ project }: { project: Project }) {
         Glissez ici des images, PDF ou fichiers .typ depuis le bureau
         <div className="mt-1 text-[11px]">Ils seront copiés dans {project.selectedDir ? project.selectedDir + "/" : "assets/ (images, PDF) ou la racine (.typ)"}</div>
       </div>
-      <div className="px-3 pt-3 text-[11px] text-dim">★ fichier principal · ⤴ insérer dans le code · ✎ renommer · ✋ « je travaille dessus » · <span className="line-through">abc</span> sans orthographe</div>
+      <div className="px-3 pt-3 text-[11px] text-dim">★ fichier principal · ⤴ insérer dans le code · ✎ renommer · 📌 épingler · ✋ « je travaille dessus » · <span className="line-through">abc</span> sans orthographe</div>
     </div>
   );
 }

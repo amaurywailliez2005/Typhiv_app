@@ -1,9 +1,11 @@
 import { api, errMsg } from "./api";
-import { t } from "./i18n";
-import { claimWho, gitPull, isMyClaim, loadClaims, refreshGit, requireOnline } from "./actions";
+import { currentLang, t } from "./i18n";
+import { checkMentions, claimWho, gitPull, isMyClaim, loadClaims, loadTeams, refreshGit, requireOnline } from "./actions";
 import { getProject, toast, useStore, type Notice } from "./store";
 import { personName } from "./lib/people";
 import { freshNotices, newClaims } from "./lib/notices";
+import { dueReminders, reminderStillOpen, shortDate, todayIso } from "./lib/team";
+import { allSpaces, topicKey, unreadTopics } from "./lib/discussions";
 
 const POLL_MS = 2 * 60_000;
 const FOCUS_MIN_GAP_MS = 20_000;
@@ -54,11 +56,35 @@ async function doPoll(manual: boolean): Promise<number> {
         }, !manual)) fresh++;
       }
     } catch { failed = true; /* hors ligne ou droits insuffisants : on réessaiera */ }
+    // Rappels des équipes : en retard, pour aujourd'hui ou pour demain (relus sur GitHub, sinon la dernière liste connue).
+    await loadTeams(true);
+    const teams = useStore.getState().teams?.teams ?? [];
+    for (const { org, sub, label, reminder: r, state } of dueReminders(teams, todayIso())) {
+      const when = state === "late" ? t("En retard : c'était pour le {date}.", { date: shortDate(r.due!, currentLang()) }) : state === "today" ? t("Pour aujourd'hui.") : t("Pour demain.");
+      const where = label ? t("Équipe {org} › {sub}", { org, sub: label }) : t("Équipe {org}", { org });
+      if (push({
+        id: `rem:${org}:${sub ?? ""}:${r.id}:${r.due}`, kind: "reminder", org, sub, reminderId: r.id, time: r.created || new Date().toISOString(),
+        title: t("📌 {where} : {text}", { where, text: r.text }),
+        detail: r.project ? `${when}\n${t("Projet « {name} »", { name: r.project })}` : when,
+      }, !manual)) fresh++;
+    }
+    // Discussions : nouveaux sujets et nouvelles réponses depuis la dernière lecture (les siennes ne comptent pas).
+    for (const { space, topic } of unreadTopics(useStore.getState().seenTopics, allSpaces(teams))) {
+      const where = space.label ? t("Équipe {org} › {sub}", { org: space.org, sub: space.label }) : t("Équipe {org}", { org: space.org });
+      if (push({
+        id: `topic:${topicKey(space.org, space.sub, topic.number)}:${topic.updated}`, kind: "topic", org: space.org, sub: space.sub,
+        topic: { number: topic.number, updated: topic.updated }, time: topic.updated,
+        title: `💬 ${topic.title}`,
+        detail: topic.replies > 0 ? `${where} · ${t("{n} réponse(s)", { n: topic.replies })}` : `${where} · ${t("nouvelle discussion")}`,
+      }, !manual)) fresh++;
+    }
   }
   for (const root of useStore.getState().panes) {
     const g = getProject(root)?.git;
     if (!g?.is_repo || !g.has_remote) continue;
     // Qui travaille sur quel fichier : relu à chaque vérification ; une nouvelle réservation d'un collègue est annoncée.
+    // Commentaires « // @vous : … » arrivés (versions récupérées par la synchronisation automatique, par exemple).
+    fresh += await checkMentions(root, !manual);
     const before = useStore.getState().claims[root];
     await loadClaims(root);
     for (const [path, c] of newClaims(before, useStore.getState().claims[root] ?? {}, isMyClaim)) {
@@ -96,7 +122,11 @@ export function startNotifications() {
   if (timer) return;
   // Versions déjà récupérées (à la main, en mode simple ou par la synchronisation automatique) : l'annonce disparaît.
   useStore.subscribe((s) => {
-    const kept = freshNotices(s.notices, (root) => s.projects[root]?.git?.behind, (root) => s.claims[root]);
+    const kept = freshNotices(
+      s.notices, (root) => s.projects[root]?.git?.behind, (root) => s.claims[root],
+      (org, id, sub) => reminderStillOpen(s.teams?.teams ?? null, org, id, sub),
+      (org, sub, n, updated) => { const seen = s.seenTopics[topicKey(org, sub, n)]; return !!seen && seen >= updated; },
+    );
     if (kept.length !== s.notices.length) useStore.setState({ notices: kept });
   });
   setTimeout(() => void pollNotifications(), 4000);

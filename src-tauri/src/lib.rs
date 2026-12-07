@@ -26,6 +26,7 @@ mod cmd_document;
 mod cmd_git;
 mod cmd_github;
 mod cmd_ai;
+mod cmd_team;
 use tokens::*;
 use cmd_app::{updater_on, UPDATER_PUBKEY};
 
@@ -121,6 +122,8 @@ pub fn run() {
             cmd_github::github_publish, cmd_github::github_list_repos, cmd_github::github_can_delete, cmd_github::github_delete_repo, cmd_github::github_clone, cmd_github::github_repo_info,
             cmd_github::github_set_visibility, cmd_github::github_collaborators, cmd_github::github_invite, cmd_github::github_remove_collaborator, cmd_github::github_cancel_invitation,
             cmd_github::github_received_invitations, cmd_github::github_answer_invitation,
+            cmd_team::team_list, cmd_team::team_clone, cmd_team::team_reminder,
+            cmd_team::team_topic_new, cmd_team::team_messages, cmd_team::team_reply, cmd_team::team_topic_open,
             // assistant IA (facultatif, désactivé par défaut)
             cmd_ai::ai_key_set, cmd_ai::ai_key_status, cmd_ai::ai_chat, cmd_ai::ai_prompt, cmd_ai::ai_models, cmd_ai::project_functions,
         ])

@@ -1,11 +1,12 @@
 import { t } from "../i18n";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { sideBySide, type Row } from "../lib/linediff";
 import {
-  afterLogin, rememberAccount, createFromTemplate, createProjectNamed, gitCreateTag, guard, openExternal, openProjectAt, refreshGit, saveAsTemplate, saveSettingsPatch, setIdentity,
+  afterLogin, rememberAccount, createFromTemplate, createProjectNamed, gitCreateTag, guard, loadTeams, openExternal, openProjectAt, publishToTeam, refreshGit, saveAsTemplate, saveSettingsPatch, setIdentity,
 } from "../actions";
+import { repoNameFrom } from "../lib/team";
 import { api, errMsg, type DeviceCode, type LoginEvent, type Repo, type TemplateInfo } from "../api";
 import { toast, useStore } from "../store";
 import { Btn, Field, cx, timeAgo } from "./ui";
@@ -19,24 +20,11 @@ import { MyTemplates } from "./MyTemplates";
 import { ToolsModal } from "./ToolsModal";
 import { ReadyModal } from "./ReadyModal";
 import { GitManageModal } from "./GitManage";
+import { Dialog, closeModal } from "./Dialog";
+import { DiscussionModal } from "./Discussion";
+import { subLabel } from "../lib/discussions";
 
-const close = () => useStore.setState({ modal: null });
-
-function Dialog({ title, children, onClose = close, wide }: { title: string; children: ReactNode; onClose?: () => void; wide?: boolean }) {
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx("max-h-[85vh] overflow-auto rounded-lg border border-line bg-pane p-5 shadow-2xl", wide ? "w-[760px]" : "w-[440px]")} role="dialog" aria-label={title}>
-        <h2 className="mb-3 text-[15px] font-semibold">{title}</h2>
-        {children}
-      </div>
-    </div>
-  );
-}
+const close = closeModal;
 
 export function Modals() {
   const modal = useStore((s) => s.modal);
@@ -47,7 +35,7 @@ export function Modals() {
     case "choice": return <ChoiceModal m={modal} />;
     case "login": return <LoginModal deleteAccess={modal.deleteAccess} thenDelete={modal.thenDelete} />;
     case "git-manage": return <GitManageModal pendingDelete={modal.pendingDelete} />;
-    case "welcome-new": return <NewProjectModal initialTpl={modal.tpl} />;
+    case "welcome-new": return <NewProjectModal initialTpl={modal.tpl} team={modal.team} sub={modal.sub} />;
     case "clone": return <CloneModal initial={modal.url} />;
     case "identity": return <IdentityModal then={modal.then} />;
     case "compare": return <CompareModal root={modal.root} a={modal.a} b={modal.b} />;
@@ -61,7 +49,8 @@ export function Modals() {
     case "tools": return <ToolsModal root={modal.root} onClose={close} />;
     case "ready": return <ReadyModal root={modal.root} onClose={close} />;
     case "tag": return <TagModal root={modal.root} commit={modal.commit} />;
-    case "publish": return <PublishModal root={modal.root} />;
+    case "publish": return <PublishModal root={modal.root} owner={modal.owner} sub={modal.sub} />;
+    case "discussion": return <DiscussionModal org={modal.org} sub={modal.sub} number={modal.number} />;
   }
 }
 
@@ -178,8 +167,49 @@ function LoginModal({ deleteAccess, thenDelete }: { deleteAccess?: boolean; then
   );
 }
 
-function NewProjectModal({ initialTpl }: { initialTpl?: string }) {
+/** Choix « Où ? » : seulement sur cet ordinateur, ou dans une équipe (le projet y est envoyé, en privé). */
+function TeamChoice({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const user = useStore((s) => s.user);
+  const teamsData = useStore((s) => s.teams);
+  const teams = teamsData?.teams ?? [];
+  const online = useStore((s) => s.online);
+  useEffect(() => { if (user) void loadTeams(false); }, [user]);
+  if (!user || (!teams.length && !value)) return null;
+  const names = teams.map((x) => x.login);
+  if (value && !names.some((n) => n.toLowerCase() === value.toLowerCase())) names.push(value);
+  return (
+    <Field label="Où ?">
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="w-full px-2 py-1.5">
+        <option value="">Sur cet ordinateur seulement</option>
+        {names.map((n) => <option key={n} value={n} disabled={!online} data-no-i18n>{t("Dans l'équipe {org}", { org: n })}</option>)}
+      </select>
+      {value && <div className="mt-1 text-[11px] text-dim">{online ? t("Le projet est créé sur votre ordinateur puis envoyé dans l'équipe « {org} », en privé : tous ses membres le verront.", { org: value }) : "Hors ligne : le projet sera seulement créé sur cet ordinateur. Vous pourrez l'envoyer dans l'équipe plus tard (panneau Git → Publier sur GitHub)."}</div>}
+    </Field>
+  );
+}
+
+/** Sous-équipe à qui confier le projet (seulement si l'équipe en a dont on est membre). */
+function SubChoice({ org, value, onChange }: { org: string; value: string; onChange: (v: string) => void }) {
+  const teams = useStore((s) => s.teams);
+  const team = teams?.teams.find((x) => x.login.toLowerCase() === org.toLowerCase());
+  const subs = team?.subteams ?? [];
+  if (!subs.length && !value) return null;
+  return (
+    <Field label="Sous-équipe">
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="w-full px-2 py-1.5">
+        <option value="">Aucune : toute l'équipe</option>
+        {subs.map((s) => <option key={s.slug} value={s.slug} data-no-i18n>{subLabel(s)}</option>)}
+        {value && !subs.some((s) => s.slug === value) && <option value={value} data-no-i18n>{value}</option>}
+      </select>
+      {value && <div className="mt-1 text-[11px] text-dim">{team?.everyone_sees_all === false ? "Seuls les membres de cette sous-équipe (et les administrateurs de l'équipe) verront ce projet et pourront le modifier." : "Les membres de cette sous-équipe pourront modifier ce projet. Selon les réglages de l'équipe sur GitHub, les autres membres peuvent aussi le voir."}</div>}
+    </Field>
+  );
+}
+
+function NewProjectModal({ initialTpl, team, sub: sub0 }: { initialTpl?: string; team?: string; sub?: string }) {
   const [name, setName] = useState("");
+  const [where, setWhere] = useState(team ?? "");
+  const [sub, setSub] = useState(sub0 ?? "");
   const [parent, setParent] = useState("");
   const [tpls, setTpls] = useState<TemplateInfo[]>([]);
   const [tpl, setTpl] = useState(initialTpl ?? "");
@@ -214,8 +244,19 @@ function NewProjectModal({ initialTpl }: { initialTpl?: string }) {
   const remove = async (id: string) => { await api.templateDelete(id).catch((e) => toast("error", errMsg(e))); setTpls(await api.templateList()); if (tpl === id) setTpl(""); };
   return (
     <Dialog title="Nouveau projet" wide>
-      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void (async () => { setBusy(true); try { if (await (tpl ? createFromTemplate(tpl, parent, name.trim()) : createProjectNamed(parent, name.trim()))) close(); } finally { setBusy(false); } })(); }}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void (async () => {
+        setBusy(true);
+        try {
+          const root = await (tpl ? createFromTemplate(tpl, parent, name.trim()) : createProjectNamed(parent, name.trim()));
+          if (!root) return;
+          close();
+          if (where && useStore.getState().online) await publishToTeam(root, where, name.trim(), sub || null);
+        } finally { setBusy(false); }
+      })(); }}>
         <Field label="Nom du projet"><input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="w-full px-2 py-1.5" /></Field>
+        <TeamChoice value={where} onChange={(v) => { setWhere(v); setSub(""); }} />
+        {where && <SubChoice org={where} value={sub} onChange={setSub} />}
+        {where && name.trim() && repoNameFrom(name.trim()) !== name.trim() && <div className="-mt-2 text-[11px] text-dim" data-no-i18n>{t("Nom sur GitHub : {name}", { name: repoNameFrom(name.trim()) })}</div>}
         <div>
           <div className="mb-1 flex items-center text-[12px] text-dim">Modèle{refreshing && <span className="ml-2">· mise à jour de la liste…</span>}</div>
           <div className="grid max-h-56 grid-cols-2 gap-2 overflow-auto sm:grid-cols-3" role="radiogroup" aria-label="Modèle">
@@ -458,8 +499,29 @@ function TagModal({ root, commit }: { root: string; commit: string }) {
   );
 }
 
-function PublishModal({ root }: { root: string }) {
-  const [name, setName] = useState(root.split(/[\\/]/).filter(Boolean).pop() ?? "");
+/** Propriétaire du dépôt publié : le compte personnel, ou une équipe (tous ses membres le verront). */
+function OwnerChoice({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const user = useStore((s) => s.user);
+  const teamsData = useStore((s) => s.teams);
+  const teams = teamsData?.teams ?? [];
+  useEffect(() => { if (user) void loadTeams(false); }, [user]);
+  if (!user || (!teams.length && !value)) return null;
+  const names = teams.map((x) => x.login);
+  if (value && !names.some((n) => n.toLowerCase() === value.toLowerCase())) names.push(value);
+  return (
+    <Field label="Propriétaire">
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="w-full px-2 py-1.5">
+        <option value="" data-no-i18n>{t("Mon compte (@{login})", { login: user.login })}</option>
+        {names.map((n) => <option key={n} value={n} data-no-i18n>{t("Équipe {org}", { org: n })}</option>)}
+      </select>
+    </Field>
+  );
+}
+
+function PublishModal({ root, owner, sub: sub0 }: { root: string; owner?: string; sub?: string }) {
+  const [name, setName] = useState(repoNameFrom(root.split(/[\\/]/).filter(Boolean).pop() ?? ""));
+  const [own, setOwn] = useState(owner ?? "");
+  const [sub, setSub] = useState(sub0 ?? "");
   const [priv, setPriv] = useState(true);
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
@@ -467,15 +529,17 @@ function PublishModal({ root }: { root: string }) {
   const go = async () => {
     if (ref.current) return;
     ref.current = true; setBusy(true);
-    const r = await guard(() => api.githubPublish(root, name.trim(), priv, desc));
+    const r = await guard(() => api.githubPublish(root, name.trim(), priv, desc, own || null, (own && sub) || null));
     ref.current = false; setBusy(false);
-    if (r) { close(); toast("success", r.note ?? `Publié : ${r.repo.full_name}`); await refreshGit(root); const u = useStore.getState().user; if (u) await rememberAccount(root, u.login); }
+    if (r) { close(); toast("success", r.note ?? `Publié : ${r.repo.full_name}`); await refreshGit(root); const u = useStore.getState().user; if (u) await rememberAccount(root, u.login); if (own) void loadTeams(true); }
   };
   return (
     <Dialog title="Publier sur GitHub">
       <div className="space-y-3">
         <Field label="Nom du dépôt"><input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="w-full px-2 py-1.5" /></Field>
         <Field label="Description (facultatif)"><input value={desc} onChange={(e) => setDesc(e.target.value)} className="w-full px-2 py-1.5" /></Field>
+        <OwnerChoice value={own} onChange={(v) => { setOwn(v); setSub(""); }} />
+        {own && <SubChoice org={own} value={sub} onChange={setSub} />}
         <label className="flex items-center gap-2"><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /> Dépôt privé (recommandé)</label>
         <div className="flex justify-end gap-2"><Btn kind="ghost" onClick={close}>Annuler</Btn><Btn kind="primary" disabled={!name.trim() || busy} onClick={() => void go()}>{busy ? "Publication…" : "Publier"}</Btn></div>
       </div>

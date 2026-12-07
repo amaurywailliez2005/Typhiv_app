@@ -121,6 +121,38 @@ describe("renommer, déplacer, supprimer pendant qu'on écrit", () => {
     expect(disk.files.get("main.typ")).toBe("Début modifié");
   });
 
+  it("renommer « code.typ » en « code » (extension oubliée) : l'extension est gardée, avec un message", async () => {
+    await open({ "main.typ": '#include "code.typ"', "code.typ": "C" });
+    await openFile(ROOT, "code.typ");
+    const r = renameEntry(ROOT, "code.typ");
+    await answerModal("code");
+    await r;
+    expect(disk.files.has("code")).toBe(false);
+    expect(disk.files.get("code.typ")).toBe("C");
+    expect(p().active).toBe("code.typ");
+    expect(useStore.getState().toasts.some((t) => t.kind === "info" && t.text.includes("« code.typ »"))).toBe(true);
+    // Un vrai nouveau nom sans extension : l'extension suit aussi (la mise à jour des #include est faite par le
+    // moteur Rust et testée là-bas ; le faux disque ne la simule pas)
+    const r2 = renameEntry(ROOT, "code.typ");
+    await answerModal("chapitres/annexe");
+    await r2;
+    expect(disk.files.get("chapitres/annexe.typ")).toBe("C");
+    expect(p().active).toBe("chapitres/annexe.typ");
+  });
+
+  it("un fichier déjà sans extension se renomme en « code.typ » ; un dossier ne reçoit jamais d'extension", async () => {
+    await open({ "main.typ": "M", "code": "C", "images/a.png": "" });
+    const r = renameEntry(ROOT, "code");
+    await answerModal("code.typ");
+    await r;
+    expect(disk.files.get("code.typ")).toBe("C");
+    const r2 = renameEntry(ROOT, "images");
+    await answerModal("figures");
+    await r2;
+    expect(disk.files.has("figures/a.png")).toBe(true);
+    expect(useStore.getState().toasts.some((t) => t.text.includes("L'extension a été gardée") && t.text.includes("figures"))).toBe(false);
+  });
+
   it("un fichier ouvert renommé : son onglet, son texte non enregistré et le fichier principal suivent ; « Annuler » remet tout", async () => {
     await open({ "main.typ": "M", "chap.typ": "C" });
     await openFile(ROOT, "chap.typ");

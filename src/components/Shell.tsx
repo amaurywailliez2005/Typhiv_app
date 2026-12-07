@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dirtyPaths } from "../store";
 import {
-  exportDoc, goHome, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, pickAndOpenProject, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
+  changeReminder, openMention, openPinnedFile, togglePinFolder, exportDoc, goHome, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, pickAndOpenProject, revealFolder, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
 } from "../actions";
 import { dismissToast, holdToast, releaseToast, useStore, type Panel } from "../store";
 import { api, type GitStatus, type TemplateInfo } from "../api";
 import { gitSignal } from "../lib/git-signal";
 import { MineTemplates, OfficialTemplates, Section } from "./TemplateBrowser";
+import { TeamSections } from "./TeamSection";
+import { PinnedRailButton, PinnedSection } from "./PinnedMenu";
+import { PINNED_FILES_PREF, PINNED_PREF, isPinned, pinnedFileLabel, pinnedFiles, pinnedFolders, pinnedLabels } from "../lib/pinned";
 import { Avatar, Btn, ICONS, Icon, cx } from "./ui";
 import { currentLang, t, type UiLang } from "../i18n";
 import { answerInvitation, dismissNotice, fetchNewVersions, pollNotifications } from "../notifications";
@@ -19,7 +22,7 @@ export function Toasts() {
       {toasts.map((t) => (
         <div key={t.id} onMouseEnter={() => holdToast(t.id)} onMouseLeave={() => releaseToast(t.id)} className={cx("pointer-events-auto rounded border bg-raise px-3 py-2 shadow-lg", t.kind === "error" ? "border-bad" : t.kind === "success" ? "border-ok" : "border-line")}>
           <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">{t.text}</div>
+            <div className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{t.text}</div>
             <button aria-label="Fermer" className="text-dim hover:text-fg" onClick={() => dismissToast(t.id)}>✕</button>
           </div>
           {t.action && <button className="mt-1.5 rounded bg-acc px-2.5 py-1 text-[12px] font-medium text-[var(--on-acc)]" onClick={() => { t.action!.run(); dismissToast(t.id); }}>{t.action.label}</button>}
@@ -98,6 +101,7 @@ export function ActivityBar() {
     <nav className="flex w-12 flex-col items-center gap-1 border-r border-line bg-pane py-2">
       <button data-tour="home" title="Fermer le projet et revenir à la page de démarrage" aria-label="Accueil" onClick={() => void goHome()}
         className={cx("grid h-10 w-10 place-items-center rounded", isHome && hasProject ? "bg-raise text-acc" : "text-dim hover:text-fg")}><Icon d={ICONS.home} /></button>
+      <PinnedRailButton />
       {order.filter(([k]) => (k !== "ai" || aiOn) && (hasProject ? !(local && (k === "git" || k === "share")) : k === "snippets")).map(([k, label], i) => (
         <button key={k} data-tour={k} data-panel-btn={k} title={t(label) + t(" (glisser pour changer l'ordre)")} aria-label={label} onMouseDown={(e) => startDrag(e, k)}
           onClick={() => { if (suppress.current) return; useStore.setState(open && panel === k && !isHome ? { sidebarOpen: false } : { panel: k, sidebarOpen: true, home: false }); }}
@@ -155,6 +159,15 @@ export function NoticesPanel() {
                 <Btn kind="primary" onClick={() => void answerInvitation(n, true)}>Accepter</Btn>
                 <Btn onClick={() => void answerInvitation(n, false)}>Refuser</Btn>
               </>
+            ) : n.kind === "reminder" ? (
+              <>
+                <Btn kind="primary" onClick={() => { const { org, reminderId } = n; if (org && reminderId) void changeReminder(org, n.sub ?? null, { kind: "set_done", id: reminderId, done: true }).then((ok) => ok && dismissNotice(n.id)); }}>✓ C'est fait</Btn>
+                <Btn onClick={() => { useStore.setState({ noticesOpen: false }); void goHome(); }}>Voir les rappels</Btn>
+              </>
+            ) : n.kind === "mention" ? (
+              <Btn kind="primary" onClick={() => { const { root } = n; if (!root) return; useStore.setState({ noticesOpen: false }); dismissNotice(n.id); void openMention(root, n.path, n.line); }}>Voir</Btn>
+            ) : n.kind === "topic" ? (
+              <Btn kind="primary" onClick={() => { const { org, topic } = n; if (org && topic) useStore.setState({ noticesOpen: false, modal: { type: "discussion", org, sub: n.sub ?? null, number: topic.number } }); }}>Lire</Btn>
             ) : n.kind === "claim" ? (
               <Btn kind="primary" onClick={() => { const { root, path } = n; if (root && path) void import("../actions").then((m) => m.openFile(root, path)); useStore.setState({ noticesOpen: false }); }}>Voir le fichier</Btn>
             ) : (
@@ -303,6 +316,8 @@ function GithubCard() {
 
 export function Welcome() {
   const recent = useStore((s) => s.settings.recent_projects);
+  const pinnedRaw = useStore((s) => s.settings.prefs[PINNED_PREF]);
+  const pinned = pinnedFolders({ [PINNED_PREF]: pinnedRaw });
   const [tpls, setTpls] = useState<TemplateInfo[]>([]);
   const online = useStore((s) => s.online);
   const load = () => api.templateList().then(setTpls).catch(() => {});
@@ -326,6 +341,8 @@ export function Welcome() {
           <Btn className="px-4 py-2" onClick={() => useStore.setState({ modal: { type: "clone" } })}>Cloner depuis GitHub…</Btn>
           <Btn className="px-4 py-2" title="Nettoyer, débrancher ou supprimer vos dépôts Git et GitHub, sans ouvrir github.com" onClick={() => useStore.setState({ modal: { type: "git-manage" } })}>Gérer Git et GitHub…</Btn>
         </div>
+        <TeamSections />
+        <PinnedSection />
         <Section prefKey="welcomeRecentOpen" title="Récents" count={recent.length}
           right={recent.length > 0 ? <button className="text-[11px] text-dim hover:text-bad" title="Vide la liste ; vos dossiers ne sont pas touchés" onClick={() => void saveSettingsPatch({ recent_projects: [] })}>Tout effacer</button> : undefined}>
           {recent.length === 0 ? <div className="text-dim">Aucun projet récent. Créez un projet ou ouvrez un dossier : il apparaîtra ici.</div> : recent.map((r) => (
@@ -333,6 +350,10 @@ export function Welcome() {
               <button onClick={() => void openProjectAt(r)} className="min-w-0 flex-1 px-2 py-1.5 text-left">
                 <span className="font-medium" data-no-i18n>{r.split(/[\\/]/).filter(Boolean).pop()}</span> <span className="font-mono text-[11px] text-dim" data-no-i18n>{r}</span>
               </button>
+              {isPinned(pinned, r)
+                ? <button title="Désépingler (le dossier reste dans les récents)" aria-label="Désépingler" className="px-2 text-acc" onClick={() => void togglePinFolder(r)}>📌</button>
+                : <button title="Épingler : ce dossier sera dans « Épinglés », juste au-dessus" aria-label="Épingler" className="px-2 text-dim opacity-0 grayscale hover:text-fg hover:grayscale-0 group-hover:opacity-100 focus:opacity-100" onClick={() => void togglePinFolder(r)}>📌</button>}
+              <button title="Montre ce dossier dans l'Explorateur de fichiers" aria-label="Ouvrir l'emplacement" className="px-2 text-dim opacity-0 hover:text-fg group-hover:opacity-100 focus:opacity-100" onClick={() => void revealFolder(r)}>📂</button>
               <button title="Retirer de la liste (le dossier n'est pas supprimé)" aria-label="Retirer de la liste" className="px-2 text-dim opacity-0 hover:text-bad group-hover:opacity-100 focus:opacity-100" onClick={() => void saveSettingsPatch({ recent_projects: recent.filter((x) => x !== r) })}>✕</button>
             </div>
           ))}
@@ -356,6 +377,8 @@ export function CommandPalette() {
   const root = useStore((s) => s.panes[s.focus] ?? s.panes[0]);
   const p = useStore((s) => (root ? s.projects[root] : undefined));
   const snippets = useStore((s) => s.snippets);
+  const pinnedRaw = useStore((s) => s.settings.prefs[PINNED_PREF]);
+  const pinnedFilesRaw = useStore((s) => s.settings.prefs[PINNED_FILES_PREF]);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   useEffect(() => { if (open) { setQ(""); setSel(0); } }, [open]);
@@ -370,6 +393,13 @@ export function CommandPalette() {
       { label: "Se connecter à GitHub", run: () => useStore.setState({ modal: { type: "login" } }) },
       { label: "Réglages", run: () => useStore.setState({ modal: { type: "settings" } }) },
     ];
+    const pins = pinnedFolders({ [PINNED_PREF]: pinnedRaw });
+    pinnedLabels(pins).forEach((name, i) => list.push({ label: t("Ouvrir le dossier épinglé : {name}", { name }), run: () => void openProjectAt(pins[i]!) }));
+    for (const f of pinnedFiles({ [PINNED_FILES_PREF]: pinnedFilesRaw })) {
+      const { name, project } = pinnedFileLabel(f);
+      list.push({ label: t("Ouvrir le fichier épinglé : {name} ({project})", { name, project }), run: () => void openPinnedFile(f) });
+    }
+    if (root) list.push({ label: isPinned(pins, root) ? t("Désépingler ce dossier") : t("Épingler ce dossier"), run: () => void togglePinFolder(root) });
     for (const [k, l] of PANELS) if (k !== "ai" || useStore.getState().settings.prefs["aiEnabled"] === true) list.push({ label: `Afficher : ${l}`, run: () => useStore.setState({ panel: k, sidebarOpen: true }) });
     if (root && p) {
       list.push(
@@ -394,7 +424,7 @@ export function CommandPalette() {
       );
     }
     return list;
-  }, [root, p]);
+  }, [root, p, pinnedRaw, pinnedFilesRaw]);
   void snippets;
   if (!open) return null;
   const shown = cmds.filter((c) => c.label.toLowerCase().includes(q.toLowerCase()));

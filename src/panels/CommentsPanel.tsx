@@ -1,7 +1,8 @@
 import { t } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { api, errMsg, type CommentItem } from "../api";
-import { followJump, guard, gitCommit, refreshTree, reloadAll, saveAll } from "../actions";
+import { currentMentionNames, followJump, guard, gitCommit, refreshTree, reloadAll, saveAll, setMentionNames } from "../actions";
+import { MENTION_NAMES_PREF, isForMe, parseNames } from "../lib/mentions";
 import { Btn } from "../components/ui";
 import { toast, useStore, type Project } from "../store";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -18,7 +19,12 @@ const typBuffers = (p: Project) => Object.fromEntries(Object.entries(p.buffers).
 export function CommentsPanel({ project }: { project: Project }) {
   const root = project.root;
   const [items, setItems] = useState<CommentItem[]>([]);
-  const [filter, setFilter] = useState<string>("todo");
+  const [chosen, setFilter] = useState<string | null>(null);
+  const namesRaw = useStore((s) => s.settings.prefs[MENTION_NAMES_PREF]);
+  const login = useStore((s) => s.user?.login ?? null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const names = useMemo(() => currentMentionNames(), [namesRaw, login]);
+  const [editNames, setEditNames] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -32,7 +38,10 @@ export function CommentsPanel({ project }: { project: Project }) {
   const isTask = (i: CommentItem) => TASK_RE.test(i.message);
   const people = useMemo(() => [...new Set(items.map((i) => i.author).filter((a): a is string => !!a))].sort(), [items]);
   const todo = items.filter((i) => i.author || isTask(i));
-  const list = filter === "all" ? items : filter === "tasks" ? items.filter(isTask) : filter === "other" ? items.filter((i) => !i.author && !isTask(i)) : filter.startsWith("@") ? items.filter((i) => i.author === filter.slice(1)) : todo;
+  const mine = items.filter((i) => isForMe(i, names));
+  // Au départ : « Pour moi » s'il y a des commentaires qui vous visent, sinon « À traiter ».
+  const filter = chosen ?? (mine.length ? "me" : "todo");
+  const list = filter === "me" ? mine : filter === "all" ? items : filter === "tasks" ? items.filter(isTask) : filter === "other" ? items.filter((i) => !i.author && !isTask(i)) : filter.startsWith("@") ? items.filter((i) => i.author === filter.slice(1)) : todo;
 
   const chip = (k: string, label: string, n: number) => (
     <button key={k} onClick={() => setFilter(k)} className={`rounded-full px-2 py-0.5 text-[11px] ${filter === k ? "bg-acc text-[var(--on-acc)]" : "bg-raise text-dim hover:text-fg"}`}>{label} <span className="opacity-70">{n}</span></button>
@@ -40,19 +49,38 @@ export function CommentsPanel({ project }: { project: Project }) {
   return (
     <div className="space-y-2 px-3 pb-4">
       <p className="text-[11px] text-dim">
-        Écris <span className="font-mono">// @Marie : à reformuler</span> ou <span className="font-mono">// TODO : vérifier</span> dans ton texte : invisible dans le PDF, la liste ci-dessous se met à jour en tapant.
+        Écris <span className="font-mono">// @Marie : à reformuler</span> ou <span className="font-mono">// TODO : vérifier</span> dans ton texte : invisible dans le PDF, la liste ci-dessous se met à jour en tapant. Marie est prévenue dans sa cloche quand elle reçoit ta version.
       </p>
       <div className="flex flex-wrap gap-1">
+        {mine.length > 0 && chip("me", "Pour moi", mine.length)}
         {chip("todo", "À traiter", todo.length)}
         {people.map((p) => chip("@" + p, "@" + p, items.filter((i) => i.author === p).length))}
         {chip("tasks", "TODO", items.filter(isTask).length)}
         {chip("other", "Autres", items.filter((i) => !i.author && !isTask(i)).length)}
         {chip("all", "Tous", items.length)}
       </div>
+      <div className="rounded bg-raise/50 px-2 py-1.5 text-[11px] text-dim">
+        {editNames === null ? (
+          <div className="flex items-center gap-1">
+            <span className="min-w-0 flex-1">
+              🔔 Typhive vous prévient quand un commentaire vous vise :{" "}
+              <span className="font-mono text-fg" data-no-i18n>{names.length ? names.map((n) => "@" + n).join(", ") : "—"}</span>
+            </span>
+            <button className="shrink-0 underline hover:text-fg" onClick={() => setEditNames(((Array.isArray(namesRaw) ? namesRaw : []) as string[]).join(", "))}>Mes pseudos…</button>
+          </div>
+        ) : (
+          <form className="space-y-1" onSubmit={(e) => { e.preventDefault(); void setMentionNames(parseNames(editNames)).then(() => setEditNames(null)); }}>
+            <div>Vos autres noms dans les commentaires, en plus de votre identifiant GitHub (séparés par des virgules) :</div>
+            <input autoFocus value={editNames} onChange={(e) => setEditNames(e.target.value)} placeholder={t("ex. : momo, maurice")} className="w-full px-2 py-1 font-mono text-[12px]" aria-label="Mes pseudos" />
+            <div className="flex justify-end gap-1"><Btn type="button" kind="ghost" onClick={() => setEditNames(null)}>Annuler</Btn><Btn type="submit" kind="primary">Enregistrer</Btn></div>
+          </form>
+        )}
+      </div>
       <Btn kind="primary" className="w-full" disabled={!items.length} onClick={() => useStore.setState({ modal: { type: "clean-comments", root } })}>🧹 Nettoyer avant publication…</Btn>
       {loaded && list.length === 0 && <p className="text-[12px] text-dim">Rien ici pour l'instant.</p>}
       {list.map((c) => {
         const task = isTask(c);
+        const forMe = isForMe(c, names);
         const color = c.author ? colorOf(c.author) : task ? "#e5b567" : "var(--line)";
         return (
           <button key={`${c.file}:${c.start}`} className="block w-full min-w-0 overflow-hidden rounded border-l-4 bg-raise/50 px-2 py-1.5 text-left hover:bg-raise" style={{ borderLeftColor: color }}
@@ -60,6 +88,7 @@ export function CommentsPanel({ project }: { project: Project }) {
             <div className="flex items-center gap-1.5 text-[11px]">
               {c.author && <span className="rounded px-1.5 py-px font-semibold text-[var(--on-acc)]" style={{ background: color }} data-no-i18n>@{c.author}</span>}
               {task && <span className="rounded bg-warn/20 px-1.5 py-px font-semibold text-warn">TODO</span>}
+              {forMe && <span className="rounded bg-acc/20 px-1.5 py-px font-semibold text-acc">pour moi</span>}
               <span className="ml-auto min-w-0 truncate font-mono text-dim" title={`${c.file}:${c.line}`} data-no-i18n>{c.file}:{c.line}</span>
             </div>
             <div className="mt-0.5 break-words text-[13px] [overflow-wrap:anywhere]" data-no-i18n>{(task ? c.message.replace(TASK_RE, "") : c.message) || <i className="text-dim">(vide)</i>}</div>

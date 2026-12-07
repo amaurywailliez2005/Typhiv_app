@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  closeFolder, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, pickAndOpenProject, setActive,
+  closeFolder, revealFolder, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, pickAndOpenProject, setActive,
   setCompileMode, setPref, setView,
 } from "../actions";
 import { currentLang, t } from "../i18n";
@@ -13,6 +13,7 @@ import { MarkdownView } from "./MarkdownView";
 import { FileViewer } from "./FileViewer";
 import { Preview } from "./Preview";
 import { Btn, Seg, cx } from "./ui";
+import { PinnedMenu } from "./PinnedMenu";
 
 export function Pane({ index, root }: { index: number; root: string }) {
   const project = useStore((s) => s.projects[root]);
@@ -79,6 +80,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
             <span className="truncate" data-no-i18n>{project.name}</span>
           </span>
         )}
+        <PinnedMenu current={root} pane={index} compact />
         <Seg value={project.compileMode} onChange={(m) => setCompileMode(root, m)} options={[
           ["main", "Fichier principal", `Compile ${project.main ?? "(aucun)"} et tout ce qu'il inclut`],
           ["current", "Fichier ouvert", "Compile uniquement l'onglet actif"],
@@ -115,6 +117,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); useStore.setState({ modal: { type: "welcome-new" } }); }}>Nouveau projet…</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); useStore.setState({ modal: { type: "clone" } }); }}>Cloner depuis GitHub… <span className="text-dim">Ctrl+Maj+O</span></button>
                 <div className="my-1 border-t border-line" />
+                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" title="Montre ce dossier dans l'Explorateur de fichiers" onClick={() => { setDirMenu(false); void revealFolder(root); }}>Ouvrir l'emplacement du dossier</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); useStore.setState({ modal: { type: "git-manage" } }); }}>Gérer Git et GitHub…</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void duplicateProject(root); }}>Dupliquer ce projet…</button>
                 {tplName && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void updateTemplate(root); }}>Mettre à jour le modèle</button>}
