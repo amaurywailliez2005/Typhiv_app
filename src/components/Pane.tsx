@@ -13,7 +13,6 @@ import { MarkdownView } from "./MarkdownView";
 import { FileViewer } from "./FileViewer";
 import { Preview } from "./Preview";
 import { Btn, Seg, cx } from "./ui";
-import { PinnedMenu } from "./PinnedMenu";
 
 export function Pane({ index, root }: { index: number; root: string }) {
   const project = useStore((s) => s.projects[root]);
@@ -80,7 +79,6 @@ export function Pane({ index, root }: { index: number; root: string }) {
             <span className="truncate" data-no-i18n>{project.name}</span>
           </span>
         )}
-        <PinnedMenu current={root} pane={index} compact />
         <Seg value={project.compileMode} onChange={(m) => setCompileMode(root, m)} options={[
           ["main", "Fichier principal", `Compile ${project.main ?? "(aucun)"} et tout ce qu'il inclut`],
           ["current", "Fichier ouvert", "Compile uniquement l'onglet actif"],

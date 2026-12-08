@@ -8,7 +8,7 @@ import { api, type GitStatus, type TemplateInfo } from "../api";
 import { gitSignal } from "../lib/git-signal";
 import { MineTemplates, OfficialTemplates, Section } from "./TemplateBrowser";
 import { TeamSections } from "./TeamSection";
-import { PinnedRailButton, PinnedSection } from "./PinnedMenu";
+import { PinnedSection } from "./PinnedMenu";
 import { PINNED_FILES_PREF, PINNED_PREF, isPinned, pinnedFileLabel, pinnedFiles, pinnedFolders, pinnedLabels } from "../lib/pinned";
 import { Avatar, Btn, ICONS, Icon, cx } from "./ui";
 import { currentLang, t, type UiLang } from "../i18n";
@@ -101,7 +101,6 @@ export function ActivityBar() {
     <nav className="flex w-12 flex-col items-center gap-1 border-r border-line bg-pane py-2">
       <button data-tour="home" title="Fermer le projet et revenir à la page de démarrage" aria-label="Accueil" onClick={() => void goHome()}
         className={cx("grid h-10 w-10 place-items-center rounded", isHome && hasProject ? "bg-raise text-acc" : "text-dim hover:text-fg")}><Icon d={ICONS.home} /></button>
-      <PinnedRailButton />
       {order.filter(([k]) => (k !== "ai" || aiOn) && (hasProject ? !(local && (k === "git" || k === "share")) : k === "snippets")).map(([k, label], i) => (
         <button key={k} data-tour={k} data-panel-btn={k} title={t(label) + t(" (glisser pour changer l'ordre)")} aria-label={label} onMouseDown={(e) => startDrag(e, k)}
           onClick={() => { if (suppress.current) return; useStore.setState(open && panel === k && !isHome ? { sidebarOpen: false } : { panel: k, sidebarOpen: true, home: false }); }}

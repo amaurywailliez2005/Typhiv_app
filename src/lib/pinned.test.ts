@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => dialogs.op
 import { api } from "../api";
 import { movePinnedFolder, openProjectAt, pinPickedFolder, togglePinFolder, unpinFolder } from "../actions";
 import { translate } from "../i18n";
-import { useStore } from "../store";
+import { useStore, type Project } from "../store";
 import { installFakeApi, sleep, until } from "./fake-api";
 import { MAX_PINNED, PINNED_PREF, isPinned, movePinned, pathKey, pinnedFolders, pinnedLabels, samePath, togglePinned } from "./pinned";
 
@@ -210,7 +210,7 @@ describe("fichiers épinglés dans l'interface", () => {
   });
 
   it("textes traduits en anglais et en allemand", () => {
-    for (const k of ["Fichiers épinglés", "📌 Épingler le fichier ouvert ({name})", "Désépingler le fichier ouvert ({name})", "Ouvrir le fichier épinglé : {name} ({project})", "« {f} » n'existe plus dans ce projet (renommé ou supprimé en dehors de Typhive ?).", "Épinglés : vos dossiers et fichiers favoris, à un clic"]) {
+    for (const k of ["Fichiers épinglés", "📌 Épingler le fichier ouvert ({name})", "Désépingler le fichier ouvert ({name})", "Ouvrir le fichier épinglé : {name} ({project})", "« {f} » n'existe plus dans ce projet (renommé ou supprimé en dehors de Typhive ?)."]) {
       expect(translate(k, "en"), `EN : ${k}`).not.toBe(k);
       expect(translate(k, "de"), `DE : ${k}`).not.toBe(k);
     }
@@ -219,7 +219,7 @@ describe("fichiers épinglés dans l'interface", () => {
 
 // ───────────── page d'accueil : section « Épinglés », repliable comme « Récents » ─────────────
 
-describe("page d'accueil : section « Épinglés »", () => {
+describe("page d'accueil : section « Épinglés »", { timeout: 30_000 }, () => {
   // Affichage hors fenêtre (react-dom/server) : zustand y lit l'état de départ du magasin, on y place donc les réglages du test.
   const init = useStore.getInitialState();
   const savedSettings = init.settings;
@@ -250,6 +250,42 @@ describe("page d'accueil : section « Épinglés »", () => {
     const folded = await show();
     expect(folded).toContain("(3)");
     expect(folded).not.toContain("📁 these");
+  });
+
+  it("la barre de gauche n'a plus de bouton 📌, même avec des éléments épinglés", async () => {
+    useStore.setState({ settings: { ...initialSettings, prefs: { [PINNED_PREF]: ["C:/projets/these"] } } });
+    init.settings = useStore.getState().settings;
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ActivityBar } = await import("../components/Shell");
+    const html = renderToStaticMarkup(createElement(ActivityBar));
+    expect(html).toContain('aria-label="Accueil"'); // la barre est bien affichée
+    expect(html).not.toContain("📌");
+    expect(html).not.toContain('aria-label="Épinglés"');
+  });
+
+  it("l'en-tête d'un projet ouvert n'a plus de menu 📌 à côté du nom", async () => {
+    const root = "C:/projets/Aide_C";
+    const project = {
+      root, name: "Aide_C", tree: [{ path: "main.typ", is_dir: false, kind: "typst" }], main: "main.typ", tabs: [], active: null,
+      buffers: {}, saved: {}, rev: {}, compileMode: "main",
+      compile: { ok: true, busy: false, ms: 0, words: 0, diagnostics: [], pages: [], done: true },
+      git: null, log: [], conflict: null, view: "both", selectedDir: "", collapsed: [],
+    } as unknown as Project;
+    useStore.setState({ settings: { ...initialSettings, prefs: { [PINNED_PREF]: [root] } } });
+    const saved = { settings: init.settings, projects: init.projects, panes: init.panes };
+    Object.assign(init, { settings: useStore.getState().settings, projects: { [root]: project }, panes: [root] });
+    try {
+      const { createElement } = await import("react");
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      const { Pane } = await import("../components/Pane");
+      const html = renderToStaticMarkup(createElement(Pane, { index: 0, root }));
+      expect(html).toContain("Aide_C"); // l'en-tête est bien affiché
+      expect(html).toContain("Fichier principal");
+      expect(html).not.toContain("📌");
+    } finally {
+      Object.assign(init, saved);
+    }
   });
 
   it("rien d'épinglé : la section dit comment faire", async () => {
