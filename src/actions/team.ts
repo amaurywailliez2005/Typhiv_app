@@ -4,9 +4,10 @@
 import { api, errMsg, type Message, type Reminder, type ReminderOp, type Team, type TeamRepo, type Topic } from "../api";
 import { t } from "../i18n";
 import { allSpaces, baseline, markSeen, upsertTopic, type Seen } from "../lib/discussions";
+import { cancel, enqueue, isLocalId, isTransient, newLocalId, OUTBOX_MAX, parseOutbox, supersede, type OutboxItem, type OutboxOp } from "../lib/outbox";
 import { repoNameFrom } from "../lib/team";
 import { dismissToast, toast, useStore } from "../store";
-import { guard, requireOnline } from "./base";
+import { requireOnline } from "./base";
 import { rememberAccount } from "./github";
 import { refreshGit } from "./git";
 import { openProjectAt } from "./projects";
@@ -17,17 +18,20 @@ let loading: Promise<void> | null = null;
 
 let seenLogin: string | null = null;
 const seenStorage = (login: string) => `typhive-seen-topics:${login.toLowerCase()}`;
+const outboxStorage = (login: string) => `typhive-team-outbox:${login.toLowerCase()}`;
 
-/** Recharge les discussions déjà lues quand le compte change. */
+/** Recharge les discussions déjà lues et la boîte d'envoi quand le compte change. */
 function syncSeenAccount() {
   const login = useStore.getState().user?.login ?? null;
   if (login === seenLogin) return;
   seenLogin = login;
   let seen: Seen = {};
+  let outbox: OutboxItem[] = [];
   if (login) {
     try { seen = JSON.parse(localStorage.getItem(seenStorage(login)) ?? "{}") as Seen; } catch { seen = {}; }
+    try { outbox = parseOutbox(localStorage.getItem(outboxStorage(login))); } catch { outbox = []; }
   }
-  useStore.setState({ seenTopics: seen && typeof seen === "object" ? seen : {} });
+  useStore.setState({ seenTopics: seen && typeof seen === "object" ? seen : {}, outbox });
 }
 
 function saveSeen(seen: Seen) {
@@ -71,6 +75,7 @@ export function loadTeams(refresh = true): Promise<void> {
     if (!refresh || !useStore.getState().online) return;
     const fresh = await api.teamList(true).catch((e) => ({ teams: useStore.getState().teams?.teams ?? [], fetched_at: useStore.getState().teams?.fetched_at ?? null, error: errMsg(e) }));
     if (fresh && useStore.getState().user?.login === st.user.login) { useStore.setState({ teams: fresh }); applyBaseline(); }
+    if (fresh && !fresh.error && useStore.getState().outbox.length) void sendOutbox();
   })().finally(() => { loading = null; });
   return loading;
 }
@@ -168,20 +173,162 @@ export function findTopic(org: string, sub: string | null, number: number): Topi
   return list?.find((x) => x.number === number);
 }
 
-/** Ajoute, coche, décoche ou supprime un rappel (en ligne seulement). Renvoie vrai si c'est fait. */
-export async function changeReminder(org: string, sub: string | null, op: ReminderOp): Promise<boolean> {
-  if (!requireOnline()) return false;
-  const list = await guard(() => api.teamReminder(org, sub, op));
-  if (!list) return false;
-  patchSpace(org, sub, { reminders: list });
+/** Rappels ou discussions d'un espace, tels que GitHub les connaît (sans ce qui attend dans la boîte d'envoi). */
+function spaceOf(org: string, sub: string | null) {
+  const tm = useStore.getState().teams?.teams.find((x) => x.login.toLowerCase() === org.toLowerCase());
+  return sub ? tm?.subteams?.find((s) => s.slug === sub) : tm;
+}
+
+// ───────────── boîte d'envoi : ce qui est écrit hors ligne part au retour d'internet ─────────────
+
+function saveOutbox(list: OutboxItem[]) {
+  useStore.setState({ outbox: list });
+  if (!seenLogin) return;
+  try {
+    if (list.length) localStorage.setItem(outboxStorage(seenLogin), JSON.stringify(list));
+    else localStorage.removeItem(outboxStorage(seenLogin));
+  } catch { /* stockage indisponible : la boîte reste en mémoire jusqu'à la fermeture */ }
+}
+
+const QUEUED_OFFLINE = "Hors ligne : c'est gardé sur l'ordinateur et partira vers l'équipe au retour d'internet.";
+const QUEUED_UNREACHABLE = "GitHub ne répond pas : c'est gardé sur l'ordinateur et sera renvoyé tout seul un peu plus tard.";
+
+/**
+ * Met un envoi dans la boîte. `current` = l'état connu de GitHub (coché / ouvert), pour qu'un double changement
+ * revienne à « rien à envoyer ». `why` = message à afficher (aucun si null). Renvoie faux si ce n'est pas possible.
+ */
+function queue(org: string, sub: string | null, op: OutboxOp, current?: boolean, why: string | null = QUEUED_OFFLINE): boolean {
+  syncSeenAccount();
+  if (!seenLogin) { toast("error", "Connectez-vous à GitHub d'abord (panneau Partage)."); return false; }
+  const cur = useStore.getState().outbox;
+  if (cur.length >= OUTBOX_MAX) {
+    toast("error", t("Déjà {n} envois en attente pour l'équipe : attendez le retour d'internet avant d'en ajouter.", { n: cur.length }));
+    return false;
+  }
+  saveOutbox(enqueue(cur, { id: newLocalId(), org, sub, created: new Date().toISOString(), op }, current));
+  if (why && !useStore.getState().toasts.some((x) => x.text === why)) toast("info", why);
   return true;
 }
 
-/** Ouvre une discussion. Renvoie le sujet créé (déjà marqué comme lu), ou null. */
-export async function startTopic(org: string, sub: string | null, title: string, body: string): Promise<Topic | null> {
-  if (!requireOnline()) return null;
-  const topic = await guard(() => api.teamTopicNew(org, sub, title, body));
-  if (!topic) return null;
+/**
+ * Fait une action d'équipe : tout de suite si on est en ligne et que rien n'attend avant elle ; sinon elle passe par la
+ * boîte d'envoi (dans l'ordre). Si GitHub ne répond pas, elle y est gardée pour plus tard. Renvoie le résultat de GitHub,
+ * « queued » si c'est gardé pour plus tard, ou null en cas de refus (message déjà affiché).
+ */
+async function act<T>(org: string, sub: string | null, op: OutboxOp, run: () => Promise<T>, current?: boolean): Promise<T | "queued" | null> {
+  syncSeenAccount();
+  if (!useStore.getState().online) return queue(org, sub, op, current) ? "queued" : null;
+  if (useStore.getState().outbox.some((x) => !x.error)) {
+    if (!queue(org, sub, op, current, null)) return null;
+    void sendOutbox();
+    return "queued";
+  }
+  try {
+    const r = await run();
+    const left = supersede(useStore.getState().outbox, org, sub, op);
+    if (left.length !== useStore.getState().outbox.length) saveOutbox(left);
+    return r;
+  } catch (e) {
+    const msg = errMsg(e);
+    if (isTransient(msg)) return queue(org, sub, op, current, QUEUED_UNREACHABLE) ? "queued" : null;
+    toast("error", msg);
+    return null;
+  }
+}
+
+/** Fait un envoi de la boîte et met l'affichage à jour avec la réponse de GitHub. */
+async function deliver(it: OutboxItem) {
+  const { org, sub, op } = it;
+  switch (op.kind) {
+    case "reminder": patchSpace(org, sub, { reminders: await api.teamReminder(org, sub, op.op) }); return;
+    case "topic": { const tp = await api.teamTopicNew(org, sub, op.title, op.body); patchSpace(org, sub, { topics: (l) => upsertTopic(l, tp) }); markTopicSeen(org, sub, tp); return; }
+    case "reply": { const r = await api.teamReply(org, sub, op.number, op.body); patchSpace(org, sub, { topics: (l) => upsertTopic(l, r.topic) }); markTopicSeen(org, sub, r.topic); return; }
+    case "topic_open": { const tp = await api.teamTopicOpen(org, sub, op.number, op.open); patchSpace(org, sub, { topics: (l) => upsertTopic(l, tp) }); markTopicSeen(org, sub, tp); return; }
+  }
+}
+
+function whatOf(op: OutboxOp): string {
+  switch (op.kind) {
+    case "reminder": return op.op.kind === "add" ? t("le rappel « {text} »", { text: op.op.text }) : op.op.kind === "delete" ? t("la suppression d'un rappel") : t("la coche d'un rappel");
+    case "topic": return t("la discussion « {title} »", { title: op.title });
+    case "reply": return t("une réponse dans une discussion");
+    case "topic_open": return op.open ? t("la réouverture d'une discussion") : t("la clôture d'une discussion");
+  }
+}
+
+let sending: Promise<number> | null = null;
+
+/**
+ * Envoie la boîte d'envoi, dans l'ordre. S'arrête dès que GitHub ne répond pas (on réessaiera : retour d'internet,
+ * toutes les minutes, après chaque actualisation). Un refus de GitHub (droits…) est signalé et l'envoi reste dans la boîte,
+ * marqué ⚠, sans bloquer les suivants : l'utilisateur choisit « Réessayer » ou « Annuler ». Renvoie le nombre d'envois faits.
+ */
+export function sendOutbox(): Promise<number> {
+  if (sending) return sending;
+  sending = (async () => {
+    syncSeenAccount();
+    const login = seenLogin;
+    let sent = 0;
+    while (login) {
+      const st = useStore.getState();
+      if (!st.online || st.user?.login !== login) break;
+      const it = st.outbox.find((x) => !x.error);
+      if (!it) break;
+      try {
+        await deliver(it);
+        sent++;
+        if (seenLogin === login) saveOutbox(cancel(useStore.getState().outbox, it.id));
+      } catch (e) {
+        const msg = errMsg(e);
+        if (isTransient(msg)) break;
+        if (seenLogin === login) saveOutbox(useStore.getState().outbox.map((x) => (x.id === it.id ? { ...x, error: msg } : x)));
+        toast("error", `${t("Pas envoyé à l'équipe « {org} » : {what}. GitHub a refusé ; vous pouvez réessayer ou annuler depuis la page d'accueil.", { org: it.org, what: whatOf(it.op) })}\n--\n${msg}`);
+      }
+    }
+    if (sent) toast("success", t("{n} envoi(s) gardé(s) hors ligne sont partis vers l'équipe.", { n: sent }));
+    return sent;
+  })().finally(() => { sending = null; });
+  return sending;
+}
+
+/** « Annuler » : l'envoi en attente est oublié (rien ne part vers GitHub). */
+export function cancelOutbox(id: string) {
+  syncSeenAccount();
+  saveOutbox(cancel(useStore.getState().outbox, id));
+}
+
+/** « Réessayer » un envoi refusé par GitHub. */
+export async function retryOutbox(id: string) {
+  syncSeenAccount();
+  saveOutbox(useStore.getState().outbox.map((x) => (x.id === id ? { ...x, error: null } : x)));
+  if (!requireOnline()) return;
+  await sendOutbox();
+}
+
+/**
+ * Ajoute, coche, décoche ou supprime un rappel. Hors ligne (ou GitHub injoignable), le changement est gardé et part plus
+ * tard. Renvoie vrai si c'est fait ou gardé.
+ */
+export async function changeReminder(org: string, sub: string | null, op: ReminderOp): Promise<boolean> {
+  // Rappel ajouté hors ligne, pas encore envoyé : le supprimer = annuler son ajout.
+  if (op.kind !== "add" && isLocalId(op.id)) {
+    if (op.kind === "delete") cancelOutbox(op.id);
+    return op.kind === "delete";
+  }
+  const known = op.kind === "set_done" ? spaceOf(org, sub)?.reminders.find((r) => r.id === op.id) : undefined;
+  const r = await act(org, sub, { kind: "reminder", op }, () => api.teamReminder(org, sub, op), known ? !!known.done_by : undefined);
+  if (r === null) return false;
+  if (r !== "queued") patchSpace(org, sub, { reminders: r });
+  return true;
+}
+
+/**
+ * Ouvre une discussion. Renvoie le sujet créé (déjà marqué comme lu), « queued » si elle est gardée pour plus tard
+ * (hors ligne), ou null.
+ */
+export async function startTopic(org: string, sub: string | null, title: string, body: string): Promise<Topic | "queued" | null> {
+  const topic = await act(org, sub, { kind: "topic", title, body }, () => api.teamTopicNew(org, sub, title, body));
+  if (topic === null || topic === "queued") return topic;
   patchSpace(org, sub, { topics: (l) => upsertTopic(l, topic) });
   markTopicSeen(org, sub, topic);
   return topic;
@@ -195,21 +342,24 @@ export function topicMessages(org: string, sub: string | null, number: number, r
   return api.teamMessages(org, sub, number, refresh && useStore.getState().online);
 }
 
-/** Répond dans un sujet. Renvoie le message envoyé, ou null. Sa propre réponse n'est pas annoncée comme nouvelle. */
-export async function replyTopic(org: string, sub: string | null, number: number, body: string): Promise<Message | null> {
-  if (!requireOnline()) return null;
-  const r = await guard(() => api.teamReply(org, sub, number, body));
-  if (!r) return null;
+/**
+ * Répond dans un sujet. Renvoie le message envoyé, « queued » s'il est gardé pour plus tard (hors ligne), ou null.
+ * Sa propre réponse n'est pas annoncée comme nouvelle.
+ */
+export async function replyTopic(org: string, sub: string | null, number: number, body: string): Promise<Message | "queued" | null> {
+  const r = await act(org, sub, { kind: "reply", number, body }, () => api.teamReply(org, sub, number, body));
+  if (r === null || r === "queued") return r;
   patchSpace(org, sub, { topics: (l) => upsertTopic(l, r.topic) });
   markTopicSeen(org, sub, r.topic);
   return r.message;
 }
 
-/** Clôt (open = false) ou rouvre une discussion. */
+/** Clôt (open = false) ou rouvre une discussion ; hors ligne, c'est gardé et part plus tard. */
 export async function setTopicOpen(org: string, sub: string | null, number: number, open: boolean): Promise<boolean> {
-  if (!requireOnline()) return false;
-  const topic = await guard(() => api.teamTopicOpen(org, sub, number, open));
-  if (!topic) return false;
+  const known = spaceOf(org, sub)?.topics?.find((x) => x.number === number);
+  const topic = await act(org, sub, { kind: "topic_open", number, open }, () => api.teamTopicOpen(org, sub, number, open), known?.open);
+  if (topic === null) return false;
+  if (topic === "queued") return true;
   patchSpace(org, sub, { topics: (l) => upsertTopic(l, topic) });
   markTopicSeen(org, sub, topic);
   return true;

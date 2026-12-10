@@ -54,7 +54,8 @@ pub async fn template_list(state: S<'_>) -> Result<Vec<typhive_core::templates::
 #[tauri::command]
 pub async fn template_refresh(state: S<'_>) -> Result<Vec<String>> {
     let dir = state.store.dir().to_path_buf();
-    let token = load_token(&state.store);
+    // Les modèles publics se lisent aussi sans connexion : un renouvellement impossible n'empêche pas d'essayer.
+    let token = load_token(&state).await.unwrap_or(None);
     let mut problems = vec![];
     for repo in template_repos(&state.store) {
         if let Err(e) = typhive_core::templates::refresh_repo(&dir, &repo, token.as_deref()).await {

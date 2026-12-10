@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::session::{read_grant, Renewal};
 
 pub const API: &str = "https://api.github.com";
 pub const WEB: &str = "https://github.com";
@@ -199,7 +200,8 @@ pub struct DeviceCode {
 pub enum PollResult {
     Pending,
     SlowDown,
-    Done { token: String },
+    /// `renewal` : de quoi renouveler le jeton quand GitHub en limite la durée (voir session.rs).
+    Done { token: String, #[serde(skip)] renewal: Option<Renewal> },
     Expired,
     Denied,
 }
@@ -759,8 +761,8 @@ pub async fn device_poll(client_id: &str, device_code: &str, web: &str) -> Resul
         .send()
         .await?;
     let v: serde_json::Value = check(r).await?.json().await?;
-    if let Some(t) = v["access_token"].as_str() {
-        return Ok(PollResult::Done { token: t.to_string() });
+    if let Some((token, renewal)) = read_grant(&v, client_id, chrono::Utc::now().timestamp()) {
+        return Ok(PollResult::Done { token, renewal });
     }
     Ok(match v["error"].as_str() {
         Some("authorization_pending") => PollResult::Pending,

@@ -34,6 +34,9 @@ pub fn valid_login(l: &str) -> bool {
     !l.is_empty() && l.len() <= 39 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+/// Durée maximale d'une connexion GitHub, en jours, sans réglage de l'utilisateur : 6 mois.
+pub const DEFAULT_MAX_DAYS: i64 = 183;
+
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
@@ -105,6 +108,46 @@ impl Store {
         Ok(book)
     }
 
+    // ── durée maximale de connexion (Réglages) ──
+    // Les dates sont à part de accounts.json : une ancienne version de Typhive, qui le réécrit, ne les efface pas.
+
+    fn sign_ins(&self) -> std::collections::BTreeMap<String, i64> {
+        std::fs::read_to_string(self.dir().join("github-sign-ins.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Note la date de connexion d'un compte (`None` : l'oublie, à la déconnexion).
+    pub fn note_sign_in(&self, login: &str, at: Option<i64>) -> Result<()> {
+        let _g = crate::store::lock();
+        let mut all = self.sign_ins();
+        match at {
+            Some(t) => all.insert(login.to_ascii_lowercase(), t),
+            None => all.remove(&login.to_ascii_lowercase()),
+        };
+        crate::fsx::write_atomic(&self.dir().join("github-sign-ins.json"), serde_json::to_string_pretty(&all)?.as_bytes())?;
+        Ok(())
+    }
+
+    /// Durée choisie dans les Réglages, en jours ; `None` = sans limite. Réglage absent ou illisible : 6 mois.
+    pub fn max_connection_days(&self) -> Option<i64> {
+        match self.settings().prefs.get("githubMaxDays").and_then(|v| v.as_i64()) {
+            Some(0) => None,
+            Some(d) if (1..=3660).contains(&d) => Some(d),
+            _ => Some(DEFAULT_MAX_DAYS),
+        }
+    }
+
+    /// La connexion de ce compte a-t-elle dépassé la durée maximale choisie ? Un compte connecté avant l'arrivée de ce
+    /// réglage (ou une date dans le futur : horloge changée) compte à partir de maintenant.
+    pub fn connection_over(&self, login: &str, now: i64) -> bool {
+        match self.sign_ins().get(&login.to_ascii_lowercase()) {
+            Some(at) if *at <= now => self.max_connection_days().is_some_and(|d| now - at >= d * 86_400),
+            _ => {
+                let _ = self.note_sign_in(login, Some(now));
+                false
+            }
+        }
+    }
+
     // ── repli de stockage du jeton, par compte ──
 
     fn token_path(&self, login: &str) -> Result<std::path::PathBuf> {
@@ -127,6 +170,24 @@ impl Store {
     pub fn delete_account_token_file(&self, login: &str) {
         if let Ok(p) = self.token_path(login) {
             let _ = std::fs::remove_file(p);
+        }
+    }
+
+    // ── repli de stockage de la clé de renouvellement (voir session.rs), à côté du jeton ──
+
+    pub fn load_renewal_file(&self, login: &str) -> Option<String> {
+        let p = self.token_path(login).ok()?.with_extension("renewal");
+        std::fs::read_to_string(p).ok().filter(|s| !s.trim().is_empty())
+    }
+
+    pub fn save_renewal_file(&self, login: &str, json: &str) -> Result<()> {
+        crate::fsx::write_private(&self.token_path(login)?.with_extension("renewal"), json.as_bytes())?;
+        Ok(())
+    }
+
+    pub fn delete_renewal_file(&self, login: &str) {
+        if let Ok(p) = self.token_path(login) {
+            let _ = std::fs::remove_file(p.with_extension("renewal"));
         }
     }
 }

@@ -27,12 +27,12 @@ beforeEach(() => {
   installFakeApi({ "main.typ": "= Labo\n" });
   vi.mocked(api.gitIncoming).mockResolvedValue([] as never);
   vi.mocked(api.githubReceivedInvitations).mockResolvedValue([] as never);
-  useStore.setState({ panes: [], focus: 0, projects: {}, modal: null, toasts: [], notices: [], online: true, user, teams: null, settings: { ...initialSettings } });
+  useStore.setState({ panes: [], focus: 0, projects: {}, modal: null, toasts: [], notices: [], online: true, user, teams: null, outbox: [], settings: { ...initialSettings } });
 });
 afterEach(async () => {
   await sleep(20);
   vi.restoreAllMocks();
-  useStore.setState({ panes: [], projects: {}, modal: null, toasts: [], notices: [], user: null, teams: null, settings: initialSettings });
+  useStore.setState({ panes: [], projects: {}, modal: null, toasts: [], notices: [], user: null, teams: null, outbox: [], settings: initialSettings });
 });
 
 describe("liste des équipes", () => {
@@ -172,10 +172,13 @@ describe("rappels de l'équipe", () => {
     expect(toasts()).toEqual(["error: Date invalide : « 31/12 » (attendu : AAAA-MM-JJ)."]);
   });
 
-  it("hors ligne : visibles, mais ni ajout ni coche", async () => {
-    useStore.setState({ online: false });
-    expect(await changeReminder("labo", null, { kind: "set_done", id: "r1", done: true })).toBe(false);
+  it("hors ligne : la coche est gardée sur l'ordinateur (boîte d'envoi), sans rien demander à GitHub", async () => {
+    useStore.setState({ online: false, teams: out([team({ reminders: [rem("r1", null)] })]) });
+    expect(await changeReminder("labo", null, { kind: "set_done", id: "r1", done: true })).toBe(true);
     expect(api.teamReminder).not.toHaveBeenCalled();
+    expect(useStore.getState().outbox.map((x) => x.op)).toEqual([{ kind: "reminder", op: { kind: "set_done", id: "r1", done: true } }]);
+    expect(useStore.getState().teams!.teams[0]!.reminders[0]!.done_by).toBeNull(); // la liste de GitHub ne change pas
+    expect(toasts()).toEqual(["info: Hors ligne : c'est gardé sur l'ordinateur et partira vers l'équipe au retour d'internet."]);
   });
 
   it("la cloche annonce une fois les rappels en retard, du jour et du lendemain, pas les autres", async () => {
@@ -256,7 +259,7 @@ describe("discussions", () => {
     useStore.setState({ teams: out([team({ subteams: [redac()] })]) });
     vi.mocked(api.teamTopicNew).mockResolvedValue(topic(7, "2026-12-07T10:00:00Z", { author: "camille" }) as never);
     const t = await startTopic("labo", "redaction", "Qui relit ?", "Le chapitre 3");
-    expect(t?.number).toBe(7);
+    expect(t).toMatchObject({ number: 7 });
     expect(vi.mocked(api.teamTopicNew).mock.calls).toEqual([["labo", "redaction", "Qui relit ?", "Le chapitre 3"]]);
     const st = useStore.getState();
     expect(st.teams!.teams[0]!.subteams[0]!.topics.map((x) => x.number)).toEqual([7]);
@@ -291,15 +294,19 @@ describe("discussions", () => {
     expect(toasts()).toEqual(["error: GitHub refuse de créer l'espace de la sous-équipe"]);
   });
 
-  it("hors ligne : on lit les réponses gardées sur l'ordinateur, mais on ne peut ni lancer ni répondre", async () => {
+  it("hors ligne : on lit les réponses gardées sur l'ordinateur ; lancer ou répondre est gardé pour plus tard", async () => {
     useStore.setState({ online: false, teams: out([team()]) });
     vi.mocked(api.teamMessages).mockResolvedValue([] as never);
     await topicMessages("labo", "redaction", 3, true);
     expect(vi.mocked(api.teamMessages).mock.calls).toEqual([["labo", "redaction", 3, false]]);
-    expect(await startTopic("labo", null, "x", "")).toBeNull();
-    expect(await replyTopic("labo", null, 1, "x")).toBeNull();
+    expect(await startTopic("labo", null, "x", "")).toBe("queued");
+    expect(await replyTopic("labo", null, 1, "y")).toBe("queued");
+    expect(await setTopicOpen("labo", null, 1, false)).toBe(true);
     expect(api.teamTopicNew).not.toHaveBeenCalled();
     expect(api.teamReply).not.toHaveBeenCalled();
+    expect(api.teamTopicOpen).not.toHaveBeenCalled();
+    expect(useStore.getState().outbox.map((x) => x.op.kind)).toEqual(["topic", "reply", "topic_open"]);
+    expect(toasts()).toHaveLength(1); // le même message n'est pas répété à chaque envoi gardé
   });
 
   it("la cloche n'annonce pas les anciennes discussions, puis annonce une fois les nouveautés de chaque espace", async () => {

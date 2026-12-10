@@ -33,7 +33,10 @@ export async function verifyGithub(hadAccount: boolean) {
     }
     if (dead) await api.githubSwitch(dead).catch(() => null); // aucun autre ne marche : on garde le compte d'origine
     useStore.setState({ user: null });
-    toast("error", "GitHub ne reconnaît plus cette connexion (jeton révoqué ou expiré) : reconnectez-vous une fois, elle sera ensuite conservée.");
+    const over = !!dead && !!book?.over?.some((l) => l.toLowerCase() === dead.toLowerCase());
+    toast("error", over
+      ? "Votre durée maximale de connexion à GitHub est atteinte (Réglages → Général) : reconnectez-vous. Votre travail reste enregistré sur l'ordinateur."
+      : "GitHub ne reconnaît plus cette connexion (jeton révoqué ou expiré) : reconnectez-vous une fois, elle sera ensuite conservée.");
   }
 }
 

@@ -29,3 +29,11 @@ export function accountToSwitchTo(prefs: Record<string, unknown>, root: string, 
   if (!wanted || (active && same(active, wanted))) return null;
   return known.find((k) => same(k, wanted)) ?? null; // compte supprimé depuis : on ne change rien
 }
+
+/** Réglage « Rester connecté à GitHub » : durée maximale en jours, 0 = sans limite (appliqué dans src-tauri, voir accounts.rs). */
+export const GITHUB_DAYS_PREF = "githubMaxDays";
+const DAYS = [1, 7, 30, 91, 183, 0];
+export const connectionDays = (prefs: Record<string, unknown>): number => {
+  const v = prefs[GITHUB_DAYS_PREF];
+  return typeof v === "number" && DAYS.includes(v) ? v : 183;
+};

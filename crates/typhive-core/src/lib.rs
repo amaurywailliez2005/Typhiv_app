@@ -14,6 +14,7 @@ pub mod grammar;
 pub mod github;
 pub mod journal;
 pub mod project;
+pub mod session;
 pub mod spell;
 pub mod team;
 pub mod templates;

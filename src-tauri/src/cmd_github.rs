@@ -3,13 +3,13 @@ use super::*;
 
 #[tauri::command]
 pub async fn github_received_invitations(state: S<'_>) -> Result<Vec<typhive_core::github::ReceivedInvitation>> {
-    let token = require_token(&state.store)?;
+    let token = require_token(&state).await?;
     GitHub::new(token).received_invitations().await
 }
 
 #[tauri::command]
 pub async fn github_answer_invitation(state: S<'_>, id: u64, accept: bool) -> Result<()> {
-    let gh = GitHub::new(require_token(&state.store)?);
+    let gh = GitHub::new(require_token(&state).await?);
     if accept { gh.accept_invitation(id).await } else { gh.decline_invitation(id).await }
 }
 
@@ -49,9 +49,15 @@ pub async fn github_login_start(app: AppHandle, state: S<'_>, delete_access: Opt
     tauri::async_runtime::spawn(async move {
         let outcome = github::device_wait(&cid, &waiting, github::WEB, cancel.clone()).await;
         let event = match outcome {
-            Ok(PollResult::Done { token }) => match GitHub::new(token.clone()).user().await {
-                Ok(user) => match register_account(&st.store, &user, &token) {
-                    Ok(()) => LoginEvent { status: "done", user: Some(user.into()), error: None },
+            Ok(PollResult::Done { token, renewal }) => match GitHub::new(token.clone()).user().await {
+                Ok(user) => match register_account(&st.store, &user, &token, renewal.as_ref()) {
+                    Ok(()) => {
+                        typhive_core::journal::log("INFO", match &renewal {
+                            Some(_) => "Connexion GitHub à durée limitée : elle sera renouvelée automatiquement",
+                            None => "Connexion GitHub sans renouvellement (GitHub n'a pas donné de durée)",
+                        });
+                        LoginEvent { status: "done", user: Some(user.into()), error: None }
+                    }
                     Err(e) => LoginEvent { status: "error", user: None, error: Some(e.to_string()) },
                 },
                 Err(e) => LoginEvent { status: "error", user: None, error: Some(e.to_string()) },
@@ -78,7 +84,7 @@ pub fn github_login_cancel(state: S<'_>) {
 pub async fn github_token_login(state: S<'_>, token: String) -> Result<UserOut> {
     let token = token.trim().to_string();
     let user = GitHub::new(token.clone()).user().await?;
-    register_account(&state.store, &user, &token)?;
+    register_account(&state.store, &user, &token, None)?; // sa durée se choisit sur GitHub
     Ok(user.into())
 }
 
@@ -115,7 +121,7 @@ pub async fn github_user(state: S<'_>) -> Result<Option<UserOut>> {
         let Some(token) = legacy_token(&state.store) else { return Ok(None) };
         return match GitHub::new(token.clone()).user().await {
             Ok(u) => {
-                register_account(&state.store, &u, &token)?;
+                register_account(&state.store, &u, &token, None)?;
                 Ok(Some(u.into()))
             }
             Err(e) if e.to_string().contains("reconnectez-vous") => Ok(None),
@@ -124,8 +130,34 @@ pub async fn github_user(state: S<'_>) -> Result<Option<UserOut>> {
     }
     let Some(active) = book.active.clone() else { return Ok(None) };
     let known = book.accounts.iter().find(|a| a.login.eq_ignore_ascii_case(&active)).cloned();
-    let Some(token) = account_token(&state.store, &active) else { return Ok(None) };
-    match GitHub::new(token).user().await {
+    let offline = || Ok(known.as_ref().map(user_of));
+    // Durée maximale choisie dans les Réglages : on ne déconnecte que si GitHub répond. Hors ligne, se reconnecter serait
+    // impossible, et le travail en cours doit continuer.
+    if connection_over(&state.store, &active) {
+        let Some(token) = account_token(&state.store, &active) else { return Ok(None) };
+        if matches!(GitHub::new(token).user().await, Err(e) if github::is_transient(&e)) {
+            return offline();
+        }
+        clear_account_token(&state.store, &active);
+        typhive_core::journal::log("INFO", &format!("Durée maximale de connexion atteinte pour {active} : reconnexion demandée"));
+        return Ok(None);
+    }
+    let token = match fresh_token(&state, &active, None).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return Ok(None),
+        Err(_) => return offline(),
+    };
+    let mut answer = GitHub::new(token.clone()).user().await;
+    // Refusé alors qu'il semblait encore bon (horloge déréglée, renouvelé entre-temps par une autre action) : un essai avec
+    // un jeton neuf avant de demander une reconnexion.
+    if matches!(&answer, Err(e) if e.to_string().contains("reconnectez-vous")) {
+        match fresh_token(&state, &active, Some(&token)).await {
+            Ok(Some(t)) if t != token => answer = GitHub::new(t).user().await,
+            Ok(_) => {}
+            Err(_) => return offline(),
+        }
+    }
+    match answer {
         Ok(u) => {
             let _ = state.store.upsert_account(
                 Account { login: u.login.clone(), name: u.display_name(), avatar_url: u.avatar_url.clone(), id: u.id, noreply_email: u.noreply_email() },
@@ -139,7 +171,7 @@ pub async fn github_user(state: S<'_>) -> Result<Option<UserOut>> {
             Ok(None)
         }
         // Pas d'internet : on reste « connecté » avec le dernier profil connu de ce compte, le travail local continue.
-        Err(_) => Ok(known.as_ref().map(user_of)),
+        Err(_) => offline(),
     }
 }
 
@@ -147,12 +179,15 @@ pub async fn github_user(state: S<'_>) -> Result<Option<UserOut>> {
 pub(crate) struct AccountsOut {
     active: Option<String>,
     accounts: Vec<UserOut>,
+    /// Comptes déconnectés parce que la durée maximale choisie dans les Réglages est atteinte.
+    over: Vec<String>,
 }
 
 #[tauri::command]
 pub fn github_accounts(state: S<'_>) -> AccountsOut {
     let b = state.store.accounts();
-    AccountsOut { active: b.active, accounts: b.accounts.iter().map(user_of).collect() }
+    let over = b.accounts.iter().filter(|a| connection_over(&state.store, &a.login)).map(|a| a.login.clone()).collect();
+    AccountsOut { active: b.active, accounts: b.accounts.iter().map(user_of).collect(), over }
 }
 
 /// Passe à un autre compte déjà connecté.
@@ -169,6 +204,7 @@ pub fn github_logout(state: S<'_>, login: Option<String>) -> AccountsOut {
     if let Some(l) = target {
         clear_account_token(&state.store, &l);
         let _ = state.store.remove_account(&l);
+        let _ = state.store.note_sign_in(&l, None);
     } else {
         clear_legacy_token(&state.store);
     }
@@ -186,7 +222,7 @@ pub(crate) struct Published {
 /// Crée le dépôt sur GitHub (privé ou public), le relie au dossier et pousse le contenu.
 #[tauri::command]
 pub async fn github_publish(state: S<'_>, root_path: String, name: String, private: bool, description: String, owner: Option<String>, team: Option<String>) -> Result<Published> {
-    let token = require_token(&state.store)?;
+    let token = require_token(&state).await?;
     let gh = GitHub::new(token.clone());
     let user = gh.user().await?;
     // `owner` = une équipe (organisation GitHub) : le projet lui appartient et tous ses membres le voient.
@@ -205,9 +241,9 @@ pub async fn github_publish(state: S<'_>, root_path: String, name: String, priva
         }
         None => gh.create_repo(&name, private, &description).await?,
     };
-    let (rp, clone_url, st) = (root_path, repo.clone_url.clone(), state.inner().clone());
+    let clone_url = repo.clone_url.clone();
+    let g = git_net(&state, &root_path).await;
     let note = blocking(move || {
-        let g = git_net(&st, &rp);
         if !g.is_repo() {
             g.init()?;
         }
@@ -231,24 +267,24 @@ pub async fn github_publish(state: S<'_>, root_path: String, name: String, priva
 
 #[tauri::command]
 pub async fn github_list_repos(state: S<'_>) -> Result<Vec<Repo>> {
-    GitHub::new(require_token(&state.store)?).list_repos().await
+    GitHub::new(require_token(&state).await?).list_repos().await
 }
 
 /// La connexion GitHub actuelle peut-elle déjà supprimer des dépôts ? (sinon : une seule nouvelle connexion)
 #[tauri::command]
 pub async fn github_can_delete(state: S<'_>) -> Result<bool> {
-    GitHub::new(require_token(&state.store)?).can_delete_repos().await
+    GitHub::new(require_token(&state).await?).can_delete_repos().await
 }
 
 #[tauri::command]
 pub async fn github_delete_repo(state: S<'_>, full_name: String) -> Result<()> {
     let (owner, name) = full_name.split_once('/').ok_or_else(|| Error::msg("Nom de dépôt invalide."))?;
-    GitHub::new(require_token(&state.store)?).delete_repo(owner, name).await
+    GitHub::new(require_token(&state).await?).delete_repo(owner, name).await
 }
 
 #[tauri::command]
 pub async fn github_clone(state: S<'_>, clone_url: String, parent: String) -> Result<String> {
-    let token = load_token(&state.store);
+    let token = load_token(&state).await?;
     let st = state.inner().clone();
     blocking(move || {
         let name = clone_url.trim_end_matches('/').rsplit('/').next().unwrap_or("projet").trim_end_matches(".git").to_string();
@@ -282,7 +318,7 @@ pub async fn github_repo_info(state: S<'_>, root_path: String) -> Result<Option<
     let Some((owner, name)) = url.as_deref().and_then(typhive_core::git::parse_github_slug) else {
         return Ok(None);
     };
-    let token = require_token(&state.store)?;
+    let token = require_token(&state).await?;
     let repo = GitHub::new(token).get_repo(&owner, &name).await?;
     let personal = repo.is_personal();
     Ok(Some(RepoInfo { owner, name, private: repo.private, html_url: repo.html_url, personal }))

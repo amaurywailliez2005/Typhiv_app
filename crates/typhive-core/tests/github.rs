@@ -198,7 +198,7 @@ async fn device_flow_pending_then_done() {
     assert_eq!(dc.user_code, "ABCD-1234");
     assert_eq!(device_poll("CID", &dc.device_code, &web).await.unwrap(), PollResult::Pending);
     assert_eq!(device_poll("CID", &dc.device_code, &web).await.unwrap(), PollResult::SlowDown);
-    assert_eq!(device_poll("CID", &dc.device_code, &web).await.unwrap(), PollResult::Done { token: "gho_xyz".into() });
+    assert_eq!(device_poll("CID", &dc.device_code, &web).await.unwrap(), PollResult::Done { token: "gho_xyz".into(), renewal: None });
     let l = log.lock().unwrap();
     assert_eq!(l[0].path, "/login/device/code");
     assert!(l[0].body.contains("client_id=CID") && l[0].body.contains("scope=repo"));
@@ -350,7 +350,7 @@ async fn device_wait_survives_a_transient_github_outage() {
     ]);
     let dc = DeviceCode { device_code: "DC".into(), user_code: "A-B".into(), verification_uri: "u".into(), expires_in: 60, interval: 1 };
     let r = device_wait("CID", &dc, &web, std::sync::Arc::new(AtomicBool::new(false))).await.unwrap();
-    assert_eq!(r, PollResult::Done { token: "gho_ok".into() }, "avant la correction : erreur dès la première coupure");
+    assert_eq!(r, PollResult::Done { token: "gho_ok".into(), renewal: None }, "avant la correction : erreur dès la première coupure");
     assert_eq!(log.lock().unwrap().len(), 4);
 }
 

@@ -89,7 +89,8 @@ export interface AppInfo {
   client_id_builtin: boolean; updater: boolean; version: string; typst: string; git: string | null; git_bundled: boolean; os: string; profile: string; log_path: string | null }
 export interface TypstUpdate { current: string; latest: string; update_available: boolean; url: string }
 
-export interface AccountsOut { active: string | null; accounts: GhUser[] }
+/** `over` : comptes déconnectés parce que la durée maximale de connexion (Réglages) est atteinte. */
+export interface AccountsOut { active: string | null; accounts: GhUser[]; over?: string[] }
 export interface GhUser { login: string; id: number; name: string; avatar_url: string; noreply_email: string }
 export interface DeviceCode { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number }
 export interface Repo { name: string; full_name: string; private: boolean; html_url: string; clone_url: string; description: string | null }

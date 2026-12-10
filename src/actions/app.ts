@@ -15,6 +15,7 @@ import { leaveProjectDetailed, openProjectAt } from "./projects";
 import { importDropped } from "./files";
 import { autoSyncTick, simpleTick, simpleMode, syncNow, backupTick, autoVersionTick } from "./auto";
 import { verifyGithub } from "./github";
+import { sendOutbox } from "./team";
 
 // ───────────────────────── fermeture, journal, hors ligne ─────────────────────────
 
@@ -112,6 +113,8 @@ export async function init() {
   void api.appInfo().then((info) => useStore.setState({ info })).catch(() => {});
   void verifyGithub(!!user);
   window.addEventListener("online", () => void verifyGithub(!!useStore.getState().user));
+  // Typhive laissé ouvert plusieurs jours : la connexion est renouvelée, et la durée maximale choisie est respectée.
+  setInterval(() => { const st = useStore.getState(); if (st.user && st.online) void verifyGithub(true); }, 3_600_000);
   api.checkTypstUpdate().then((u) => u.update_available && useStore.setState({ typstUpdate: u })).catch(() => {});
   const initial = await api.initialProject().catch(() => null);
   if (initial) await openProjectAt(initial);
@@ -137,6 +140,9 @@ export async function init() {
   setInterval(() => void simpleTick(), 60_000);
   // Retour d'internet : en mode simple, les versions gardées hors ligne partent tout de suite.
   window.addEventListener("online", () => { if (simpleMode()) for (const r of useStore.getState().panes) if ((getProject(r)?.git?.ahead ?? 0) > 0) void syncNow(r, { silent: true }); });
+  // Retour d'internet : les rappels et messages d'équipe écrits hors ligne partent aussi (et toutes les minutes ensuite).
+  window.addEventListener("online", () => void sendOutbox());
+  setInterval(() => void sendOutbox(), 60_000);
   setInterval(() => void backupTick(), 60_000);
   setInterval(() => void autoVersionTick(), 60_000);
 }

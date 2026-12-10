@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { checkAppUpdate, reportProblem, openExternal, openLog, saveSettingsPatch, setPref, setUiLang } from "../actions";
 import { UI_LANGS, currentLang } from "../i18n";
+import { GITHUB_DAYS_PREF, connectionDays } from "../lib/accounts";
 import { SPELL_LANGS } from "../lib/spell";
 import { addWord, appWords, projectWordsOf, removeWord } from "../spell-actions";
 import { ACTIONS, comboOf, checkCombo, defaultCombo, pretty, readOverrides, isMac } from "../lib/keymap";
@@ -59,6 +60,11 @@ function General() {
       {info?.client_id_builtin
         ? <div className="text-[12px] text-dim">Connexion GitHub : prête à l'emploi (Client ID intégré à l'application).</div>
         : <Field label="Client ID GitHub"><input defaultValue={s.github_client_id ?? ""} onBlur={(e) => void saveSettingsPatch({ github_client_id: e.target.value.trim() || null })} className="w-full px-2 py-1.5 font-mono" /></Field>}
+      <label className="flex items-start gap-2"><span className="mt-0.5 shrink-0">Rester connecté à GitHub</span><span>
+        <select value={String(connectionDays(s.prefs))} onChange={(e) => void setPref(GITHUB_DAYS_PREF, Number(e.target.value))} className="px-2 py-1">
+          <option value="1">1 jour</option><option value="7">1 semaine</option><option value="30">1 mois</option><option value="91">3 mois</option><option value="183">6 mois (par défaut)</option><option value="0">Sans limite</option>
+        </select>
+        <span className="mt-1 block text-[12px] text-dim">Durée maximale, comptée depuis votre dernière connexion. Ensuite, Typhive vous demande de vous reconnecter ; votre travail reste sur l'ordinateur. GitHub coupe aussi de lui-même une connexion qui n'a pas servi pendant 6 mois.</span></span></label>
       <div className="rounded bg-raise p-2 text-[12px] text-dim">
         Typhive {info?.version} ({info?.profile === "dev" ? "développement" : "version finale"}) · Typst {info?.typst}<br />
         {info?.git ? `${info.git}${info.git_bundled ? " (inclus dans l'application)" : " (installé sur l'ordinateur)"}` : "Git introuvable"}

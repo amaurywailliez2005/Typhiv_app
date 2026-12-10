@@ -1,10 +1,11 @@
 // Page d'accueil : une section par équipe (organisation GitHub). Dans chaque équipe, des « espaces » : toute l'équipe,
 // puis chaque sous-équipe dont on fait partie, avec leurs rappels, leurs discussions et leurs projets.
-import { useEffect, useState } from "react";
-import type { Reminder, Team, TeamRepo, Topic } from "../api";
-import { changeReminder, loadTeams, openExternal, openTeamProject, startTopic } from "../actions";
+import { useEffect, useMemo, useState } from "react";
+import type { Team, TeamRepo } from "../api";
+import { cancelOutbox, changeReminder, loadTeams, openExternal, openTeamProject, retryOutbox, sendOutbox, startTopic } from "../actions";
 import { currentLang, t } from "../i18n";
 import { isUnread, teamSpaces, unreadCount, type Space, type SpaceView } from "../lib/discussions";
+import { applyReminders, applyTopics, pendingTopics, type ShownReminder, type ShownTopic } from "../lib/outbox";
 import { personName } from "../lib/people";
 import { dueState, shortDate, todayIso, type DueState } from "../lib/team";
 import { useStore } from "../store";
@@ -66,6 +67,7 @@ function TeamBlock({ team, right }: { team: Team; right?: React.ReactNode }) {
   return (
     <Section prefKey={`welcomeTeam:${team.login.toLowerCase()}`} title={t("Équipe {org}", { org: team.login })} count={unreadAll || team.repos.length} right={right}>
       <div className="space-y-4">
+        <OutboxLine org={team.login} />
         {spaces.length > 1 && (
           <div className="flex flex-wrap gap-1" role="tablist" aria-label="Espaces de l'équipe">
             {spaces.map((s) => {
@@ -86,6 +88,47 @@ function TeamBlock({ team, right }: { team: Team; right?: React.ReactNode }) {
         <Projects team={team} space={space} />
       </div>
     </Section>
+  );
+}
+
+/** Ce qui attend dans la boîte d'envoi pour cette équipe (écrit hors ligne) : combien, et « Envoyer maintenant ». */
+function OutboxLine({ org }: { org: string }) {
+  const outbox = useStore((s) => s.outbox);
+  const online = useStore((s) => s.online);
+  const [busy, setBusy] = useState(false);
+  const mine = useMemo(() => outbox.filter((x) => x.org.toLowerCase() === org.toLowerCase()), [outbox, org]);
+  if (!mine.length) return null;
+  const failed = mine.filter((x) => x.error).length;
+  const waiting = mine.length - failed;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded border border-line bg-raise px-2 py-1 text-[11px]">
+      {waiting > 0 && <span data-no-i18n>{online ? t("⏳ {n} envoi(s) en attente vers l'équipe.", { n: waiting }) : t("⏳ {n} envoi(s) en attente : ils partiront tout seuls au retour d'internet.", { n: waiting })}</span>}
+      {failed > 0 && <span className="text-warn" data-no-i18n>{t("⚠ {n} envoi(s) refusé(s) par GitHub : réessayez ou annulez-les ci-dessous.", { n: failed })}</span>}
+      {online && waiting > 0 && (
+        <button className="ml-auto text-dim underline hover:text-fg disabled:opacity-50" disabled={busy} onClick={() => { setBusy(true); void sendOutbox().finally(() => setBusy(false)); }}>
+          {busy ? "Envoi…" : "Envoyer maintenant"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Petite mention « ⏳ en attente d'envoi » (ou « ⚠ refusé ») avec « Réessayer » / « Annuler ». */
+export function PendingBadge({ id, error, label }: { id: string; error: string | null; label?: string }) {
+  if (error) {
+    return (
+      <span className="ml-2 inline-flex flex-wrap items-center gap-1 text-[10px] text-warn">
+        <span title={error} data-no-i18n>{t("⚠ pas envoyé : {error}", { error })}</span>
+        <button className="underline hover:text-fg" onClick={() => void retryOutbox(id)}>Réessayer</button>
+        <button className="underline hover:text-fg" onClick={() => cancelOutbox(id)}>Annuler</button>
+      </span>
+    );
+  }
+  return (
+    <span className="ml-2 inline-flex items-center gap-1 whitespace-nowrap text-[10px] text-dim" title="Gardé sur l'ordinateur : partira vers l'équipe au retour d'internet">
+      <span>{label ?? "⏳ en attente d'envoi"}</span>
+      <button className="underline hover:text-fg" onClick={() => cancelOutbox(id)}>Annuler</button>
+    </span>
   );
 }
 
@@ -164,32 +207,43 @@ const openTopic = (space: Space, n: number) => useStore.setState({ modal: { type
 
 /** Discussions de l'espace : en cours d'abord (les plus récentes en haut), les closes repliées. */
 function Discussions({ space }: { space: SpaceView }) {
-  const online = useStore((s) => s.online);
   const seen = useStore((s) => s.seenTopics);
+  const outbox = useStore((s) => s.outbox);
   const [writing, setWriting] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [showClosed, setShowClosed] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const open = space.topics.filter((x) => x.open);
-  const closed = space.topics.filter((x) => !x.open);
+  const topics = useMemo(() => applyTopics(space.topics, outbox, space.org, space.sub), [space.topics, outbox, space.org, space.sub]);
+  const waiting = useMemo(() => pendingTopics(outbox, space.org, space.sub), [outbox, space.org, space.sub]);
+  const open = topics.filter((x) => x.open);
+  const closed = topics.filter((x) => !x.open);
   const shown = showAll ? open : open.slice(0, 8);
   const create = async () => {
     if (!title.trim() || busy) return;
     setBusy(true);
     const topic = await startTopic(space.org, space.sub, title.trim(), body.trim());
     setBusy(false);
-    if (topic) { setTitle(""); setBody(""); setWriting(false); openTopic(space, topic.number); }
+    if (!topic) return;
+    setTitle(""); setBody(""); setWriting(false);
+    if (topic !== "queued") openTopic(space, topic.number);
   };
   return (
     <div>
       <div className="mb-1 flex items-center gap-2 text-[12px] font-medium">
         <span>{space.sub ? "💬 Discussions de la sous-équipe" : "💬 Discussions de l'équipe"}</span>
-        {!writing && <button className="ml-auto text-[11px] text-dim hover:text-fg disabled:opacity-50" disabled={!online} onClick={() => setWriting(true)}>+ Nouvelle discussion</button>}
+        {!writing && <button className="ml-auto text-[11px] text-dim hover:text-fg disabled:opacity-50" onClick={() => setWriting(true)}>+ Nouvelle discussion</button>}
       </div>
       {space.topics_error && <div className="mb-1 text-[11px] text-warn" data-no-i18n>{t(space.topics_error)}</div>}
-      {!space.topics.length && !space.topics_error && !writing && (
+      {waiting.map((x) => (
+        <div key={x.id} className="flex w-full flex-wrap items-center gap-x-2 rounded px-1 py-1 text-[12px]">
+          <span className="h-2 w-2 shrink-0" />
+          <span className="min-w-0 flex-1 truncate italic" data-no-i18n>{x.op.title}</span>
+          <PendingBadge id={x.id} error={x.error ?? null} />
+        </div>
+      ))}
+      {!space.topics.length && !waiting.length && !space.topics_error && !writing && (
         <div className="text-[12px] text-dim">{space.sub ? "Aucune discussion. Posez une question ou partagez une info : seuls les membres de la sous-équipe la verront." : "Aucune discussion. Posez une question ou partagez une info : seuls les membres de l'équipe la verront."}</div>
       )}
       {shown.map((x) => <TopicRow key={x.number} topic={x} unread={isUnread(seen, space.org, space.sub, x)} onOpen={() => openTopic(space, x.number)} />)}
@@ -206,7 +260,7 @@ function Discussions({ space }: { space: SpaceView }) {
           <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} maxLength={20000} placeholder={t("Message (facultatif)")} className="w-full resize-y px-2 py-1 text-[12px]" aria-label="Message" />
           <div className="flex justify-end gap-2">
             <Btn type="button" kind="ghost" onClick={() => setWriting(false)}>Annuler</Btn>
-            <Btn type="submit" kind="primary" disabled={!online || !title.trim() || busy}>{busy ? "Envoi…" : "Lancer la discussion"}</Btn>
+            <Btn type="submit" kind="primary" disabled={!title.trim() || busy}>{busy ? "Envoi…" : "Lancer la discussion"}</Btn>
           </div>
         </form>
       )}
@@ -214,14 +268,14 @@ function Discussions({ space }: { space: SpaceView }) {
   );
 }
 
-function TopicRow({ topic, unread, onOpen }: { topic: Topic; unread: boolean; onOpen: () => void }) {
+function TopicRow({ topic, unread, onOpen }: { topic: ShownTopic; unread: boolean; onOpen: () => void }) {
   const prefs = useStore((s) => s.settings.prefs);
   return (
     <button onClick={onOpen} className={cx("flex w-full items-center gap-2 rounded px-1 py-1 text-left text-[12px] hover:bg-raise", !topic.open && "opacity-60")}>
       <span className={cx("h-2 w-2 shrink-0 rounded-full", unread ? "bg-acc" : "bg-transparent")} aria-label={unread ? t("non lu") : undefined} />
       <span className={cx("min-w-0 flex-1 truncate", unread && "font-semibold")} data-no-i18n>{topic.title}</span>
       <span className="shrink-0 text-[10px] text-dim" data-no-i18n>
-        {personName(prefs, `@${topic.author}`, null, topic.author)} · {topic.replies > 0 ? t("{n} réponse(s)", { n: topic.replies }) : t("aucune réponse")} · {timeAgo(topic.updated)}
+        {personName(prefs, `@${topic.author}`, null, topic.author)} · {topic.replies > 0 ? t("{n} réponse(s)", { n: topic.replies }) : t("aucune réponse")} · {timeAgo(topic.updated)}{topic.pendingOpen && ` · ${topic.open ? t("⏳ réouverture en attente") : t("⏳ clôture en attente")}`}
       </span>
     </button>
   );
@@ -241,14 +295,18 @@ function dueLabel(state: DueState, due: string): string {
 /** Rappels internes à l'espace : visibles seulement par ses membres (dépôt privé de l'équipe ou de la sous-équipe). */
 function Reminders({ space }: { space: SpaceView }) {
   const online = useStore((s) => s.online);
+  const outbox = useStore((s) => s.outbox);
+  const me = useStore((s) => s.user?.login ?? "");
   const [text, setText] = useState("");
   const [due, setDue] = useState("");
   const [project, setProject] = useState("");
   const [busy, setBusy] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const today = todayIso();
-  const open = space.reminders.filter((r) => !r.done_by);
-  const done = space.reminders.filter((r) => r.done_by);
+  // Ce qui attend dans la boîte d'envoi (écrit hors ligne) est déjà visible, marqué « ⏳ en attente d'envoi ».
+  const shown = useMemo(() => applyReminders(space.reminders, outbox, space.org, space.sub, me), [space.reminders, outbox, space.org, space.sub, me]);
+  const open = shown.filter((r) => !r.done_by);
+  const done = shown.filter((r) => r.done_by);
   const add = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
@@ -271,43 +329,48 @@ function Reminders({ space }: { space: SpaceView }) {
       )}
       {showDone && done.map((r) => <ReminderRow key={r.id} space={space} r={r} today={today} />)}
       <form className="mt-2 flex flex-wrap items-center gap-1" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder={t("Nouveau rappel (ex. : rendre le chapitre 2)")} className="min-w-[180px] flex-1 px-2 py-1 text-[12px]" disabled={!online} aria-label="Nouveau rappel" />
-        <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className="px-1 py-1 text-[12px]" disabled={!online} aria-label="Échéance (facultatif)" title="Échéance (facultatif)" />
+        <input value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder={t("Nouveau rappel (ex. : rendre le chapitre 2)")} className="min-w-[180px] flex-1 px-2 py-1 text-[12px]" aria-label="Nouveau rappel" />
+        <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className="px-1 py-1 text-[12px]" aria-label="Échéance (facultatif)" title="Échéance (facultatif)" />
         {space.repos.length > 0 && (
-          <select value={project} onChange={(e) => setProject(e.target.value)} className="max-w-[150px] px-1 py-1 text-[12px]" disabled={!online} aria-label="Projet concerné (facultatif)">
+          <select value={project} onChange={(e) => setProject(e.target.value)} className="max-w-[150px] px-1 py-1 text-[12px]" aria-label="Projet concerné (facultatif)">
             <option value="">Tous les projets</option>
             {space.repos.map((r) => <option key={r.name} value={r.name} data-no-i18n>{r.name}</option>)}
           </select>
         )}
-        <Btn type="submit" kind="primary" disabled={!online || !text.trim() || busy}>{busy ? "Ajout…" : "Ajouter"}</Btn>
+        <Btn type="submit" kind="primary" disabled={!text.trim() || busy}>{busy ? "Ajout…" : "Ajouter"}</Btn>
       </form>
-      {!online && <div className="mt-1 text-[11px] text-dim">Hors ligne : les rappels et les discussions sont visibles, mais il faut internet pour en ajouter ou les modifier.</div>}
+      {!online && <div className="mt-1 text-[11px] text-dim">Hors ligne : vous pouvez quand même ajouter, cocher ou écrire. C'est gardé sur l'ordinateur et partira vers l'équipe au retour d'internet.</div>}
     </div>
   );
 }
 
-function ReminderRow({ space, r, today }: { space: SpaceView; r: Reminder; today: string }) {
-  const online = useStore((s) => s.online);
+function ReminderRow({ space, r, today }: { space: SpaceView; r: ShownReminder; today: string }) {
   const prefs = useStore((s) => s.settings.prefs);
   const [busy, setBusy] = useState(false);
   const isDone = !!r.done_by;
   const state = dueState(r.due, today);
   const run = async (f: () => Promise<boolean>) => { setBusy(true); await f(); setBusy(false); };
   const nick = (login: string) => personName(prefs, `@${login}`, null, login);
+  const p = r.pending;
+  // Rappel pas encore envoyé (ajout ou suppression en attente) : seul « Annuler » a un sens.
+  const frozen = p?.what === "add" || p?.what === "delete";
   return (
-    <div className={cx("group flex items-start gap-2 rounded px-1 py-1 hover:bg-raise", isDone && "opacity-60")}>
-      <input type="checkbox" className="mt-0.5" checked={isDone} disabled={!online || busy} aria-label={isDone ? "Marquer comme à faire" : "Marquer comme fait"}
+    <div className={cx("group flex items-start gap-2 rounded px-1 py-1 hover:bg-raise", isDone && "opacity-60", p?.what === "delete" && "opacity-50")}>
+      <input type="checkbox" className="mt-0.5" checked={isDone} disabled={busy || frozen} aria-label={isDone ? "Marquer comme à faire" : "Marquer comme fait"}
         onChange={(e) => void run(() => changeReminder(space.org, space.sub, { kind: "set_done", id: r.id, done: e.target.checked }))} />
       <div className="min-w-0 flex-1 text-[12px]">
-        <span className={cx("break-words [overflow-wrap:anywhere]", isDone && "line-through")} data-no-i18n>{r.text}</span>
+        <span className={cx("break-words [overflow-wrap:anywhere]", (isDone || p?.what === "delete") && "line-through")} data-no-i18n>{r.text}</span>
         {r.due && !isDone && <span className={cx("ml-2 whitespace-nowrap rounded px-1 text-[10px]", DUE_STYLE[state])}>{dueLabel(state, r.due)}</span>}
         {r.project && <span className="ml-2 rounded bg-line px-1 text-[10px] text-dim" data-no-i18n>{r.project}</span>}
+        {p && <PendingBadge id={p.id} error={p.error} label={p.what === "delete" ? "⏳ suppression en attente" : undefined} />}
         <div className="text-[10px] text-dim" data-no-i18n>
           {isDone ? t("fait par {who}", { who: nick(r.done_by!) }) : t("ajouté par {who}", { who: nick(r.author) })}
         </div>
       </div>
-      <button className="px-1 text-dim opacity-0 hover:text-bad group-hover:opacity-100 focus:opacity-100 disabled:opacity-30" disabled={!online || busy} title={space.sub ? "Supprimer ce rappel pour toute la sous-équipe" : "Supprimer ce rappel pour toute l'équipe"} aria-label="Supprimer ce rappel"
-        onClick={() => void run(() => changeReminder(space.org, space.sub, { kind: "delete", id: r.id }))}>✕</button>
+      {!frozen && (
+        <button className="px-1 text-dim opacity-0 hover:text-bad group-hover:opacity-100 focus:opacity-100 disabled:opacity-30" disabled={busy} title={space.sub ? "Supprimer ce rappel pour toute la sous-équipe" : "Supprimer ce rappel pour toute l'équipe"} aria-label="Supprimer ce rappel"
+          onClick={() => void run(() => changeReminder(space.org, space.sub, { kind: "delete", id: r.id }))}>✕</button>
+      )}
     </div>
   );
 }

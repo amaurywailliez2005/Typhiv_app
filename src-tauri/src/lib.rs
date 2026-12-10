@@ -12,6 +12,7 @@ use typhive_core::accounts::Account;
 use typhive_core::git::{Choice, Commit, Git, PullOutcome, Segment, Status};
 use typhive_core::github::{self, Collaborator, DeviceCode, GhUser, GitHub, PollResult, Repo, TypstUpdate};
 use typhive_core::project::{self, Entry, Hit, SearchOptions};
+use typhive_core::session::{Renewal, Renewer, Vault};
 use typhive_core::store::{Settings, Snippet, Store};
 use typhive_core::{Error, Result, TYPST_VERSION};
 
@@ -34,6 +35,8 @@ pub struct AppState {
     engine: Engine,
     store: Store,
     login_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Renouvelle la connexion GitHub avant qu'elle n'expire.
+    renewer: Renewer,
 }
 
 type S<'a> = State<'a, Arc<AppState>>;
@@ -76,7 +79,7 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             typhive_core::journal::init(&dir);
             use_bundled_git(app.handle());
-            app.manage(Arc::new(AppState { engine: Engine::new(), store: Store::new(dir), login_cancel: Mutex::new(None) }));
+            app.manage(Arc::new(AppState { engine: Engine::new(), store: Store::new(dir), login_cancel: Mutex::new(None), renewer: Renewer::new(github::WEB) }));
             Git::warm_up();
             // Charge les polices en arrière-plan, juste après l'affichage de la fenêtre : la première compilation est ainsi
             // instantanée, sans voler de processeur à l'ouverture de l'interface.

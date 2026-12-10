@@ -29,11 +29,17 @@ fn log_cache(r: Result<()>) {
 /// Équipes du compte connecté. `refresh` = relire sur GitHub (sinon : la dernière liste connue, instantané et hors ligne).
 #[tauri::command]
 pub async fn team_list(app: AppHandle, state: S<'_>, refresh: bool) -> Result<TeamsOut> {
-    let Some(token) = load_token(&state.store) else { return Ok(TeamsOut::default()) };
+    if state.store.active_login().map(|l| account_token(&state.store, &l)).unwrap_or_else(|| legacy_token(&state.store)).is_none() {
+        return Ok(TeamsOut::default()); // pas connecté
+    }
     let (dir, key) = (state.store.dir().to_path_buf(), cache_key(&state.store));
     let mut out = TeamsOut::default();
     if refresh {
-        match team::fetch_teams(&GitHub::new(token)).await {
+        let read = match require_token(&state).await {
+            Ok(token) => team::fetch_teams(&GitHub::new(token)).await,
+            Err(e) => Err(e),
+        };
+        match read {
             Ok(teams) => {
                 let at = team::now_iso();
                 log_cache(team::cache_set_teams(&dir, &key, &teams, &at));
@@ -68,7 +74,7 @@ pub async fn team_clone(app: AppHandle, state: S<'_>, clone_url: String, name: S
     if !clone_url.starts_with("https://github.com/") {
         return Err(Error::msg("Adresse de projet invalide."));
     }
-    let token = require_token(&state.store)?;
+    let token = require_token(&state).await?;
     let parent = cmd_app::default_projects_dir(app);
     if parent.is_empty() {
         return Err(Error::msg("Dossier des projets introuvable sur cet ordinateur."));
@@ -89,7 +95,7 @@ pub async fn team_clone(app: AppHandle, state: S<'_>, clone_url: String, name: S
 /// Ajoute, coche, décoche ou supprime un rappel. Renvoie la nouvelle liste (aussi gardée hors ligne).
 #[tauri::command]
 pub async fn team_reminder(state: S<'_>, org: String, sub: Option<String>, op: ReminderOp) -> Result<Vec<Reminder>> {
-    let gh = GitHub::new(require_token(&state.store)?);
+    let gh = GitHub::new(require_token(&state).await?);
     let who = gh.user().await?.login;
     let list = team::change_reminders_now(&gh, &org, sub.as_deref(), &who, &op).await?;
     log_cache(team::cache_set_reminders(state.store.dir(), &cache_key(&state.store), &org, sub.as_deref(), &list));
@@ -99,7 +105,7 @@ pub async fn team_reminder(state: S<'_>, org: String, sub: Option<String>, op: R
 /// Ouvre un sujet de discussion.
 #[tauri::command]
 pub async fn team_topic_new(state: S<'_>, org: String, sub: Option<String>, title: String, body: String) -> Result<Topic> {
-    let gh = GitHub::new(require_token(&state.store)?);
+    let gh = GitHub::new(require_token(&state).await?);
     let topic = team::start_topic(&gh, &org, sub.as_deref(), &title, &body).await?;
     log_cache(team::cache_set_topic(state.store.dir(), &cache_key(&state.store), &org, sub.as_deref(), &topic));
     Ok(topic)
@@ -114,7 +120,7 @@ pub async fn team_messages(state: S<'_>, org: String, sub: Option<String>, numbe
     if !refresh {
         return Ok(cached);
     }
-    let gh = GitHub::new(require_token(&state.store)?);
+    let gh = GitHub::new(require_token(&state).await?);
     match team::read_replies(&gh, &org, sub.as_deref(), number).await {
         Ok(list) => {
             log_cache(team::cache_set_messages(&dir, &login, &key, &list));
@@ -135,7 +141,7 @@ pub(crate) struct ReplyOut {
 /// Répond dans un sujet.
 #[tauri::command]
 pub async fn team_reply(state: S<'_>, org: String, sub: Option<String>, number: u64, body: String) -> Result<ReplyOut> {
-    let gh = GitHub::new(require_token(&state.store)?);
+    let gh = GitHub::new(require_token(&state).await?);
     let (message, topic) = team::post_reply(&gh, &org, sub.as_deref(), number, &body).await?;
     let (dir, login) = (state.store.dir().to_path_buf(), cache_key(&state.store));
     let key = team::topic_key(&org, sub.as_deref(), number);
@@ -151,7 +157,7 @@ pub async fn team_reply(state: S<'_>, org: String, sub: Option<String>, number: 
 /// Clôt (`open` = false) ou rouvre un sujet.
 #[tauri::command]
 pub async fn team_topic_open(state: S<'_>, org: String, sub: Option<String>, number: u64, open: bool) -> Result<Topic> {
-    let gh = GitHub::new(require_token(&state.store)?);
+    let gh = GitHub::new(require_token(&state).await?);
     let topic = gh.set_topic_open(&org, &team::space_repo(sub.as_deref()), number, open).await?;
     log_cache(team::cache_set_topic(state.store.dir(), &cache_key(&state.store), &org, sub.as_deref(), &topic));
     Ok(topic)

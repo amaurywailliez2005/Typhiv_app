@@ -38,7 +38,7 @@ pub fn redact(s: &str) -> String {
     for word in s.split_inclusive(char::is_whitespace) {
         let w = word.trim_end();
         let tail = &word[w.len()..];
-        let secret = ["ghp_", "gho_", "ghu_", "ghs_", "github_pat_"].iter().any(|p| w.contains(p));
+        let secret = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"].iter().any(|p| w.contains(p));
         if secret {
             out.push_str("[jeton masqué]");
         } else if let Some(i) = w.find("://").filter(|_| w.contains('@')) {

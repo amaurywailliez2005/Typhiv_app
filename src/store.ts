@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "./api";
+import type { OutboxItem } from "./lib/outbox";
 import type { Fault, SpellLang } from "./lib/spell";
 import type { AppInfo, Commit, Diag, Entry, GhUser, GitStatus, PreviewHit, Segment, Settings, Snippet, TeamsOut, TypstUpdate } from "./api";
 
@@ -120,6 +121,8 @@ interface State {
   teams: TeamsOut | null;
   /** Discussions déjà lues (voir lib/discussions.ts), gardées sur l'ordinateur pour chaque compte. */
   seenTopics: Record<string, string>;
+  /** Boîte d'envoi de l'équipe (lib/outbox.ts) : écrit hors ligne, envoyé au retour d'internet ; gardée pour chaque compte. */
+  outbox: OutboxItem[];
   /** visite guidée : index de l'étape, null = fermée */
   tour: number | null;
   /** Menu de correction ouvert sur un mot souligné. */
@@ -169,6 +172,7 @@ export const useStore = create<State>(() => ({
   noticesOpen: false,
   teams: null,
   seenTopics: {},
+  outbox: [],
   tour: null,
   spellMenu: null,
   grammarFaults: {},

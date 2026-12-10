@@ -4,7 +4,7 @@ use super::*;
 /// Récupère l'état du dépôt distant (sans rien modifier ici) et renvoie les nouvelles versions des autres.
 #[tauri::command]
 pub async fn git_incoming(state: S<'_>, root_path: String) -> Result<Vec<Commit>> {
-    let g = git_net(&state, &root_path);
+    let g = git_net(&state, &root_path).await;
     blocking(move || {
         g.fetch()?;
         g.incoming(30)
@@ -15,14 +15,14 @@ pub async fn git_incoming(state: S<'_>, root_path: String) -> Result<Vec<Commit>
 /// Réservations « je travaille sur ce fichier » : relues en ligne (échec réseau ignoré : dernier état connu).
 #[tauri::command]
 pub async fn claims_load(state: S<'_>, root_path: String) -> Result<typhive_core::git::Claims> {
-    let g = git_net(&state, &root_path);
+    let g = git_net(&state, &root_path).await;
     blocking(move || Ok(g.claims_load())).await
 }
 
 /// Pose (`claim` renseigné) ou retire (`null`) une réservation et la partage aussitôt, sans toucher au travail en cours.
 #[tauri::command]
 pub async fn claims_set(state: S<'_>, root_path: String, path: String, claim: Option<typhive_core::git::Claim>, author: String, keep_others: Option<bool>) -> Result<typhive_core::git::Claims> {
-    let g = git_net(&state, &root_path);
+    let g = git_net(&state, &root_path).await;
     blocking(move || g.claims_set_with(&path, claim, &author, keep_others.unwrap_or(false))).await
 }
 
@@ -84,7 +84,7 @@ pub async fn git_delete_tag(root_path: String, name: String) -> Result<()> {
 /// Envoie (ou retire, `remove`) une étiquette sur GitHub tout de suite.
 #[tauri::command]
 pub async fn git_share_tag(state: S<'_>, root_path: String, name: String, remove: bool) -> Result<()> {
-    let g = git_net(&state, &root_path);
+    let g = git_net(&state, &root_path).await;
     blocking(move || g.share_tag(&name, remove)).await
 }
 
@@ -115,14 +115,14 @@ pub async fn git_set_identity(root_path: String, name: String, email: String) ->
 
 #[tauri::command]
 pub async fn git_pull(state: S<'_>, root_path: String) -> Result<PullOutcome> {
-    let st = state.inner().clone();
-    blocking(move || git_net(&st, &root_path).pull()).await
+    let g = git_net(&state, &root_path).await;
+    blocking(move || g.pull()).await
 }
 
 #[tauri::command]
 pub async fn git_push(state: S<'_>, root_path: String) -> Result<String> {
-    let st = state.inner().clone();
-    blocking(move || git_net(&st, &root_path).push()).await
+    let g = git_net(&state, &root_path).await;
+    blocking(move || g.push()).await
 }
 
 #[tauri::command]

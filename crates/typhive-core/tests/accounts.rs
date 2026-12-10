@@ -99,3 +99,58 @@ fn unsafe_logins_are_refused() {
     assert!(s.upsert_account(acc("../evil"), true).is_err());
     assert!(!d.path().join("evil.token").exists());
 }
+
+const DAY: i64 = 86_400;
+const T0: i64 = 1_800_000_000;
+
+fn choose(s: &Store, days: serde_json::Value) {
+    s.update_settings(|x| {
+        x.prefs.insert("githubMaxDays".into(), days);
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_connection_lasts_six_months_by_default() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::new(d.path());
+    s.note_sign_in("Camille", Some(T0)).unwrap();
+    assert!(!s.connection_over("camille", T0 + 182 * DAY));
+    assert!(s.connection_over("CAMILLE", T0 + 183 * DAY));
+    s.note_sign_in("camille", Some(T0 + 183 * DAY)).unwrap(); // reconnexion : on repart pour 6 mois
+    assert!(!s.connection_over("camille", T0 + 184 * DAY));
+}
+
+#[test]
+fn the_chosen_duration_applies_and_bad_values_mean_six_months() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::new(d.path());
+    s.note_sign_in("camille", Some(T0)).unwrap();
+    choose(&s, 1.into());
+    assert!(!s.connection_over("camille", T0 + DAY - 1));
+    assert!(s.connection_over("camille", T0 + DAY));
+    choose(&s, 0.into());
+    assert!(!s.connection_over("camille", T0 + 3000 * DAY), "sans limite");
+    for bad in [serde_json::json!("7"), serde_json::json!(-3), serde_json::json!(null), serde_json::json!(999_999_999)] {
+        choose(&s, bad.clone());
+        assert_eq!(s.max_connection_days(), Some(183), "{bad}");
+    }
+}
+
+/// Compte connecté avant l'arrivée du réglage, ou horloge reculée : jamais déconnecté par surprise.
+#[test]
+fn unknown_or_future_sign_in_dates_start_counting_now() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Store::new(d.path());
+    assert!(!s.connection_over("camille", T0));
+    assert!(!s.connection_over("camille", T0 + 182 * DAY));
+    assert!(s.connection_over("camille", T0 + 183 * DAY), "compté depuis la première fois");
+    s.note_sign_in("zoe", Some(T0 + 500 * DAY)).unwrap();
+    assert!(!s.connection_over("zoe", T0));
+    assert!(s.connection_over("zoe", T0 + 183 * DAY));
+    // Déconnexion : date oubliée, sans toucher aux autres comptes ; fichier abîmé : pas d'erreur.
+    s.note_sign_in("zoe", None).unwrap();
+    assert!(s.connection_over("camille", T0 + 183 * DAY));
+    std::fs::write(d.path().join("github-sign-ins.json"), "abîmé").unwrap();
+    assert!(!s.connection_over("camille", T0 + 183 * DAY));
+}
