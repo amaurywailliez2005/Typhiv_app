@@ -37,9 +37,20 @@ pub(crate) struct LoginEvent {
 }
 
 #[tauri::command]
-pub async fn github_login_start(app: AppHandle, state: S<'_>, delete_access: Option<bool>) -> Result<DeviceCode> {
+pub async fn github_login_start(app: AppHandle, state: S<'_>, extra: Option<String>) -> Result<DeviceCode> {
     let cid = client_id(&state.store)?;
-    let dc = github::device_start(&cid, github::WEB, delete_access.unwrap_or(false)).await?;
+    // `extra` : une autorisation de plus (supprimer un dépôt, gérer une équipe). Celles déjà accordées sont redemandées
+    // avec elle : sinon, la nouvelle connexion les ferait perdre.
+    let mut scopes = vec![];
+    if let Some(x) = extra.as_deref().and_then(|x| github::EXTRA_SCOPES.into_iter().find(|s| *s == x)) {
+        if let Ok(token) = require_token(&state).await {
+            scopes = GitHub::new(token).granted_extras().await.unwrap_or_default();
+        }
+        if !scopes.contains(&x) {
+            scopes.push(x);
+        }
+    }
+    let dc = github::device_start(&cid, github::WEB, &scopes).await?;
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(old) = state.login_cancel.lock().unwrap().replace(cancel.clone()) {
         old.store(true, Ordering::Relaxed);
@@ -197,6 +208,28 @@ pub async fn github_switch(state: S<'_>, login: String) -> Result<Option<UserOut
     github_user(state).await
 }
 
+/// Plusieurs comptes connectés : celui qui peut modifier ce projet (`prefer` = celui déjà associé, essayé en premier).
+/// `None` : pas de dépôt GitHub, ou aucun compte n'y a accès.
+#[tauri::command]
+pub async fn github_best_account(state: S<'_>, root_path: String, prefer: Option<String>) -> Result<Option<String>> {
+    let url = blocking(move || Ok(Git::new(root(&root_path)).remote_url())).await?;
+    let Some((owner, name)) = url.as_deref().and_then(typhive_core::git::parse_github_slug) else { return Ok(None) };
+    github::best_account(all_accounts(&state, prefer.as_deref(), &owner).await, &owner, &name).await
+}
+
+/// Les comptes connectés, dans l'ordre où les essayer pour un dépôt de `owner`.
+pub(crate) async fn all_accounts(state: &AppState, prefer: Option<&str>, owner: &str) -> Vec<(String, GitHub)> {
+    let book = state.store.accounts();
+    let known: Vec<String> = book.accounts.iter().map(|a| a.login.clone()).collect();
+    let mut out = vec![];
+    for login in github::account_order(&known, prefer, owner, book.active.as_deref()) {
+        if let Ok(Some(token)) = fresh_token(state, &login, None).await {
+            out.push((login, GitHub::new(token)));
+        }
+    }
+    out
+}
+
 /// Déconnecte un compte (par défaut le compte actif) : son jeton est effacé de cet ordinateur.
 #[tauri::command]
 pub fn github_logout(state: S<'_>, login: Option<String>) -> AccountsOut {
@@ -308,6 +341,10 @@ pub(crate) struct RepoInfo {
     html_url: String,
     /// Dépôt d'un compte personnel : un seul rôle possible pour les collaborateurs.
     personal: bool,
+    /// Le compte connecté peut-il envoyer des versions ? (`true` si GitHub ne le dit pas : on ne verrouille jamais par erreur.)
+    can_write: bool,
+    /// Est-il administrateur du projet (il peut alors le renommer sur GitHub) ?
+    can_admin: bool,
 }
 
 /// Dépôt GitHub lié au dossier (via `origin`), ou `None`.
@@ -321,7 +358,27 @@ pub async fn github_repo_info(state: S<'_>, root_path: String) -> Result<Option<
     let token = require_token(&state).await?;
     let repo = GitHub::new(token).get_repo(&owner, &name).await?;
     let personal = repo.is_personal();
-    Ok(Some(RepoInfo { owner, name, private: repo.private, html_url: repo.html_url, personal }))
+    let can_write = repo.can_write().unwrap_or(true);
+    let can_admin = repo.permissions.as_ref().is_some_and(|p| p.admin);
+    // Quelqu'un a renommé le projet sur GitHub : GitHub redirige l'ancienne adresse, on note la nouvelle dans cette copie.
+    let (owner, name) = match repo.full_name.split_once('/') {
+        Some((o, n)) if !(o.eq_ignore_ascii_case(&owner) && n.eq_ignore_ascii_case(&name)) && repo.clone_url.starts_with("https://github.com/") => {
+            let (rp, to) = (root_path.clone(), repo.clone_url.clone());
+            let _ = blocking(move || Git::new(root(&rp)).set_remote(&to)).await;
+            (o.to_string(), n.to_string())
+        }
+        _ => (owner, name),
+    };
+    Ok(Some(RepoInfo { owner, name, can_admin, private: repo.private, html_url: repo.html_url, personal, can_write }))
+}
+
+/// Renomme un projet sur GitHub seulement (il n'est pas sur cet ordinateur).
+#[tauri::command]
+pub async fn github_rename_repo(state: S<'_>, full_name: String, name: String) -> Result<String> {
+    let gh = GitHub::new(require_token(&state).await?);
+    let (owner, repo) = full_name.split_once('/').ok_or_else(|| Error::msg("Nom de dépôt invalide."))?;
+    let r = gh.rename_repo(owner, repo, &name).await?.ok_or_else(|| Error::msg("Ce projet est introuvable sur GitHub."))?;
+    Ok(r.full_name)
 }
 
 #[tauri::command]

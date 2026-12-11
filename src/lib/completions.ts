@@ -1,5 +1,8 @@
 import { snippetCompletion, type Completion, type CompletionSource } from "@codemirror/autocomplete";
 import type { RefReport } from "../api";
+import { syntaxTree } from "@codemirror/language";
+import { t } from "../i18n";
+import type { KnownPerson } from "./directory";
 
 // [nom, modèle (avec ${} pour les champs à remplir), description]
 const FUNCS: [string, string, string][] = [
@@ -78,11 +81,26 @@ export function typstCompletions(getFiles: () => string[], getFns?: () => Promis
   };
 }
 
+/** Dans un commentaire, « @ » propose les personnes connues (et jamais les références, qui n'y auraient aucun sens). */
+export function peopleCompletions(get: () => KnownPerson[]): CompletionSource {
+  return (ctx) => {
+    const m = ctx.matchBefore(/@[\p{L}\p{N}_.-]*/u);
+    if (!m || !inComment(ctx)) return null;
+    const before = ctx.state.sliceDoc(Math.max(0, m.from - 1), m.from);
+    if (/[\p{L}\p{N}_.-]/u.test(before)) return null; // une adresse e-mail
+    const options = get().filter((p) => p.handle).map((p): Completion => ({ label: p.handle, type: "text", detail: [p.label !== p.handle ? p.label : "", p.login ? "@" + p.login : "", p.me ? t("(vous)") : ""].filter(Boolean).join(" · ") }));
+    return options.length ? { from: m.from + 1, options, validFor: /^[\p{L}\p{N}_.-]*$/u } : null;
+  };
+}
+
+/** Le curseur est-il dans un commentaire ? (« // » ou « /* », mais pas « https:// » ni un texte entre guillemets) */
+const inComment = (ctx: { state: Parameters<typeof syntaxTree>[0]; pos: number }) => syntaxTree(ctx.state).resolveInner(ctx.pos, -1).name === "comment";
+
 /** Complétion des références : `@` puis clés de la bibliographie et étiquettes `<nom>`, avec l'info au survol. */
 export function refCompletions(get: () => RefReport | undefined): CompletionSource {
   return (ctx) => {
     const m = ctx.matchBefore(/@[\w:.-]*/) ?? ctx.matchBefore(/cite\(<[\w:.-]*/);
-    if (!m) return null;
+    if (!m || inComment(ctx)) return null;
     const r = get();
     if (!r) return null;
     const isCite = m.text.startsWith("cite");

@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, errMsg, type Collaborator, type RepoInfo } from "../api";
-import { deleteEntry, githubLogout, openExternal, rememberAccount, setPref, switchAccount } from "../actions";
+import { githubLogout, openExternal, rememberAccount, switchAccount } from "../actions";
 import { accountOfProject } from "../lib/accounts";
 import { askConfirm, toast, useStore, type Project } from "../store";
+import { ContactsEditor } from "../components/Contacts";
 import { Avatar, Btn, Seg } from "../components/ui";
 
-import { contactsOf, loginFromEmail, personName } from "../lib/people";
+import { contactsOf, personName } from "../lib/people";
 export { contactsOf };
 /** Surnom d'un contact s'il existe, sinon l'identifiant. */
 export const nickOf = (prefs: Record<string, unknown>, login: string) => personName(prefs, login, null, login);
@@ -26,7 +27,6 @@ export function SharePanel({ project }: { project: Project }) {
   const accounts = useStore((s) => s.accounts);
   const projectLogin = accountOfProject(prefs, root);
   const contacts = contactsOf(prefs);
-  const [newC, setNewC] = useState({ login: "", nick: "" });
 
   const load = useCallback(async () => {
     setError(null);
@@ -142,72 +142,10 @@ export function SharePanel({ project }: { project: Project }) {
 
           <div className="space-y-2 rounded-lg border border-line p-3">
             <div className="text-[12px] font-medium">Mes contacts</div>
-            {contacts.length === 0 && <div className="text-[11px] text-dim">Ajoutez vos collègues une fois : leur surnom s'affichera partout (collaborateurs, historique) et vous pourrez les inviter en un clic.</div>}
-            {contacts.map((c) => (
-              <div key={c.login} className="flex items-center gap-1.5">
-                <input defaultValue={c.nick} data-no-i18n onBlur={(e) => void setPref("contacts", contacts.map((x) => (x.login === c.login ? { ...x, nick: e.target.value.trim() || x.login } : x)))} className="min-w-0 flex-1 px-2 py-1 text-[12px]" />
-                <span className="text-[11px] text-dim" data-no-i18n>@{c.login}</span>
-                <button title="Retirer des contacts" className="text-dim hover:text-bad" onClick={() => void setPref("contacts", contacts.filter((x) => x.login !== c.login))}>✕</button>
-              </div>
-            ))}
-            <div className="flex gap-1.5">
-              <input value={newC.nick} onChange={(e) => setNewC({ ...newC, nick: e.target.value })} placeholder="Surnom (ex. Léa)" className="min-w-0 flex-1 px-2 py-1 text-[12px]" />
-              <input value={newC.login} onChange={(e) => setNewC({ ...newC, login: e.target.value })} placeholder="Identifiant GitHub" className="min-w-0 flex-1 px-2 py-1 text-[12px]" />
-              <Btn disabled={!newC.login.trim()} onClick={() => { const login = newC.login.trim().replace(/^@/, ""); if (contacts.some((x) => x.login.toLowerCase() === login.toLowerCase())) return toast("error", "Ce contact existe déjà."); void setPref("contacts", [...contacts, { login, nick: newC.nick.trim() || login }]); setNewC({ login: "", nick: "" }); }}>Ajouter</Btn>
-            </div>
+            <ContactsEditor />
           </div>
         </>
       )}
-      <SharedFiles root={root} collabs={collabs} />
-    </div>
-  );
-}
-
-type Act = { path: string; status: string; author: string; email: string; date: string };
-const FILT: [string, string][] = [["all", "Tous"], ["mine", "Modifiés par moi"], ["others", "Par d'autres"], ["new", "Nouveaux"], ["deleted", "Supprimés"]];
-
-/** Fichiers du projet avec le dernier auteur : qui a ajouté, modifié ou supprimé quoi, et quand. */
-function SharedFiles({ root, collabs }: { root: string; collabs: Collaborator[] }) {
-  const [acts, setActs] = useState<Act[] | null>(null);
-  const [filter, setFilter] = useState("all");
-  const tree = useStore((s) => s.projects[root]?.tree);
-  const files = useMemo(() => (tree ?? []).filter((e) => !e.is_dir).map((e) => e.path), [tree]);
-  const gitFiles = useStore((s) => s.projects[root]?.git?.files);
-  const prefs = useStore((s) => s.settings.prefs);
-  const user = useStore((s) => s.user);
-  useEffect(() => { void api.gitFileActivity(root, 300).then(setActs).catch(() => setActs([])); }, [root, gitFiles]);
-  const rows = (() => {
-    if (!acts) return [];
-    const byPath = new Map<string, Act[]>();
-    for (const a of acts) (byPath.get(a.path) ?? byPath.set(a.path, []).get(a.path)!).push(a);
-    const exist = new Set(files);
-    const out: { path: string; last: Act; first: Act; exists: boolean; dirty: boolean }[] = [];
-    for (const [path, list] of byPath) out.push({ path, last: list[0]!, first: list[list.length - 1]!, exists: exist.has(path), dirty: !!gitFiles?.some((f) => f.path === path) });
-    return out.sort((a, b) => b.last.date.localeCompare(a.last.date));
-  })();
-  const me = (a: Act) => a.author === user?.name || a.author === user?.login || (!!user && loginFromEmail(a.email)?.toLowerCase() === user.login.toLowerCase());
-  const shown = rows.filter((r) => {
-    if (filter === "mine") return r.exists && me(r.last);
-    if (filter === "others") return r.exists && !me(r.last);
-    if (filter === "new") return r.exists && r.first.status === "A" && Date.now() - Date.parse(r.first.date) < 7 * 864e5;
-    if (filter === "deleted") return !r.exists || r.last.status === "D";
-    return true;
-  });
-  const when = (d: string) => new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  return (
-    <div className="space-y-2 rounded-lg border border-line p-3">
-      <div className="text-[12px] font-medium">Fichiers partagés ({collabs.filter((c) => !c.pending).length || 1} personne{collabs.length > 1 ? "s" : ""} avec accès)</div>
-      <div className="flex flex-wrap gap-1">{FILT.map(([k, l]) => <button key={k} onClick={() => setFilter(k)} className={"rounded px-1.5 py-0.5 text-[11px] " + (filter === k ? "bg-acc/20 text-fg" : "text-dim hover:text-fg")}>{l}</button>)}</div>
-      {acts === null ? <div className="text-dim">Chargement…</div> : shown.length === 0 ? <div className="text-[11px] text-dim">Rien à afficher pour ce filtre.</div> : shown.slice(0, 80).map((r) => (
-        <div key={r.path} className="group flex items-center gap-1.5 border-b border-line/60 py-1">
-          <div className="min-w-0 flex-1">
-            <div className={"truncate " + (r.exists ? "" : "line-through text-dim")} data-no-i18n>{r.path}</div>
-            <div className="text-[11px] text-dim">{!r.exists || r.last.status === "D" ? "Supprimé" : r.last.status === "A" ? "Ajouté" : "Modifié"} par <span data-no-i18n>{me(r.last) ? "moi" : personName(prefs, r.last.author, r.last.email)}</span> · {when(r.last.date)}{r.dirty ? " · modifications locales non envoyées" : ""}</div>
-          </div>
-          {r.exists && <button title="Supprimer pour tout le monde" className="text-dim opacity-0 hover:text-bad group-hover:opacity-100" onClick={() => void deleteEntry(root, r.path)}>✕</button>}
-        </div>
-      ))}
-      <div className="text-[11px] text-dim">Un fichier supprimé reste récupérable dans l'historique des versions. La suppression est envoyée aux autres à la prochaine synchronisation.</div>
     </div>
   );
 }

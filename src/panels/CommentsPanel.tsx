@@ -1,10 +1,11 @@
 import { t } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { api, errMsg, type CommentItem } from "../api";
-import { currentMentionNames, followJump, guard, gitCommit, refreshTree, reloadAll, saveAll, setMentionNames } from "../actions";
-import { MENTION_NAMES_PREF, isForMe, parseNames } from "../lib/mentions";
+import { currentMentionNames, directoryOf, followJump, loadPeople, setPref, guard, gitCommit, refreshTree, reloadAll, saveAll, setMentionNames } from "../actions";
+import { MENTION_NAMES_PREF, isForMe, parseNames, unknownIn } from "../lib/mentions";
+import { addContact, contactsOf, renameContact } from "../lib/people";
 import { Btn } from "../components/ui";
-import { toast, useStore, type Project } from "../store";
+import { askText, toast, useStore, type Project } from "../store";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { basename, dirname } from "../lib/tree";
@@ -24,6 +25,14 @@ export function CommentsPanel({ project }: { project: Project }) {
   const login = useStore((s) => s.user?.login ?? null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const names = useMemo(() => currentMentionNames(), [namesRaw, login]);
+  // Les personnes connues : un « @mot » qui n'est celui de personne n'est pas traité comme une personne.
+  const prefs = useStore((s) => s.settings.prefs);
+  const teams = useStore((s) => s.teams);
+  const teamPeople = useStore((s) => s.teamPeople);
+  const log = project.log;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const dir = useMemo(() => directoryOf(root), [root, prefs, login, teamPeople, log]);
+  useEffect(() => { for (const x of teams?.teams ?? []) void loadPeople(x.login); }, [teams]);
   const [editNames, setEditNames] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -36,16 +45,27 @@ export function CommentsPanel({ project }: { project: Project }) {
   }, [root, project.buffers]);
 
   const isTask = (i: CommentItem) => TASK_RE.test(i.message);
-  const people = useMemo(() => [...new Set(items.map((i) => i.author).filter((a): a is string => !!a))].sort(), [items]);
-  const todo = items.filter((i) => i.author || isTask(i));
-  const mine = items.filter((i) => isForMe(i, names));
+  const who = (i: CommentItem) => (i.author ? dir.find(i.author) : null);
+  const people = [...new Set(items.map(who).filter((p) => !!p))].sort((a, b) => a.label.localeCompare(b.label));
+  const unknown = [...new Set(items.flatMap((i) => unknownIn(i, dir)))].sort();
+  const todo = items.filter((i) => who(i) || isTask(i));
+  const mine = items.filter((i) => isForMe(i, dir));
   // Au départ : « Pour moi » s'il y a des commentaires qui vous visent, sinon « À traiter ».
   const filter = chosen ?? (mine.length ? "me" : "todo");
-  const list = filter === "me" ? mine : filter === "all" ? items : filter === "tasks" ? items.filter(isTask) : filter === "other" ? items.filter((i) => !i.author && !isTask(i)) : filter.startsWith("@") ? items.filter((i) => i.author === filter.slice(1)) : todo;
+  const list = filter === "me" ? mine : filter === "all" ? items : filter === "tasks" ? items.filter(isTask) : filter === "other" ? items.filter((i) => !who(i) && !isTask(i)) : filter.startsWith("@") ? items.filter((i) => who(i)?.label === filter.slice(1)) : todo;
 
   const chip = (k: string, label: string, n: number) => (
     <button key={k} onClick={() => setFilter(k)} className={`rounded-full px-2 py-0.5 text-[11px] ${filter === k ? "bg-acc text-[var(--on-acc)]" : "bg-raise text-dim hover:text-fg"}`}>{label} <span className="opacity-70">{n}</span></button>
   );
+  const makeContact = async (name: string) => {
+    const gh = (await askText({ title: t("Ajouter « {name} » à mes contacts", { name }), label: "Son identifiant GitHub", initial: "", confirm: "Ajouter" }))?.trim().replace(/^@/, "");
+    if (!gh) return;
+    const all = contactsOf(prefs);
+    const known = all.find((c) => c.login.toLowerCase() === gh.toLowerCase());
+    const next = known ? renameContact(all, known.login, name) : addContact(all, gh, name);
+    if (typeof next === "string") return void toast("error", "Un identifiant GitHub ne contient que des lettres, des chiffres et des tirets (ce n'est pas l'adresse e-mail).");
+    await setPref("contacts", next);
+  };
   return (
     <div className="space-y-2 px-3 pb-4">
       <p className="text-[11px] text-dim">
@@ -54,9 +74,9 @@ export function CommentsPanel({ project }: { project: Project }) {
       <div className="flex flex-wrap gap-1">
         {mine.length > 0 && chip("me", "Pour moi", mine.length)}
         {chip("todo", "À traiter", todo.length)}
-        {people.map((p) => chip("@" + p, "@" + p, items.filter((i) => i.author === p).length))}
+        {people.map((p) => chip("@" + p.label, "@" + p.label, items.filter((i) => who(i) === p).length))}
         {chip("tasks", "TODO", items.filter(isTask).length)}
-        {chip("other", "Autres", items.filter((i) => !i.author && !isTask(i)).length)}
+        {chip("other", "Autres", items.filter((i) => !who(i) && !isTask(i)).length)}
         {chip("all", "Tous", items.length)}
       </div>
       <div className="rounded bg-raise/50 px-2 py-1.5 text-[11px] text-dim">
@@ -76,22 +96,29 @@ export function CommentsPanel({ project }: { project: Project }) {
           </form>
         )}
       </div>
+      {unknown.length > 0 && (
+        <div className="rounded bg-raise/50 px-2 py-1.5 text-[11px] text-dim">
+          <span>Personne de connu derrière ces noms (ni dans vos contacts, ni dans vos équipes, ni parmi les auteurs du projet). Cliquez pour ajouter un contact :</span>
+          <span className="mt-1 flex flex-wrap gap-1">{unknown.slice(0, 12).map((n) => <button key={n} className="rounded bg-raise px-1.5 font-mono hover:text-fg" onClick={() => void makeContact(n)} data-no-i18n>@{n} +</button>)}</span>
+        </div>
+      )}
       <Btn kind="primary" className="w-full" disabled={!items.length} onClick={() => useStore.setState({ modal: { type: "clean-comments", root } })}>🧹 Nettoyer avant publication…</Btn>
       {loaded && list.length === 0 && <p className="text-[12px] text-dim">Rien ici pour l'instant.</p>}
       {list.map((c) => {
         const task = isTask(c);
-        const forMe = isForMe(c, names);
-        const color = c.author ? colorOf(c.author) : task ? "#e5b567" : "var(--line)";
+        const forMe = isForMe(c, dir);
+        const person = who(c);
+        const color = person ? colorOf(person.label) : task ? "#e5b567" : "var(--line)";
         return (
           <button key={`${c.file}:${c.start}`} className="block w-full min-w-0 overflow-hidden rounded border-l-4 bg-raise/50 px-2 py-1.5 text-left hover:bg-raise" style={{ borderLeftColor: color }}
             onClick={() => void followJump(root, { kind: "file", file: c.file, line: c.line, column: 1, url: null, page: 0, x: 0, y: 0 })}>
             <div className="flex items-center gap-1.5 text-[11px]">
-              {c.author && <span className="rounded px-1.5 py-px font-semibold text-[var(--on-acc)]" style={{ background: color }} data-no-i18n>@{c.author}</span>}
+              {person && <span className="rounded px-1.5 py-px font-semibold text-[var(--on-acc)]" style={{ background: color }} title={person.login ? "@" + person.login : undefined} data-no-i18n>@{person.label}</span>}
               {task && <span className="rounded bg-warn/20 px-1.5 py-px font-semibold text-warn">TODO</span>}
               {forMe && <span className="rounded bg-acc/20 px-1.5 py-px font-semibold text-acc">pour moi</span>}
               <span className="ml-auto min-w-0 truncate font-mono text-dim" title={`${c.file}:${c.line}`} data-no-i18n>{c.file}:{c.line}</span>
             </div>
-            <div className="mt-0.5 break-words text-[13px] [overflow-wrap:anywhere]" data-no-i18n>{(task ? c.message.replace(TASK_RE, "") : c.message) || <i className="text-dim">(vide)</i>}</div>
+            <div className="mt-0.5 break-words text-[13px] [overflow-wrap:anywhere]" data-no-i18n>{c.author && !person && <span className="text-dim">@{c.author} </span>}{(task ? c.message.replace(TASK_RE, "") : c.message) || <i className="text-dim">(vide)</i>}</div>
           </button>
         );
       })}

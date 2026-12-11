@@ -42,16 +42,6 @@ pub struct Status {
 }
 
 /// Un fichier qui diffère entre deux versions.
-#[derive(Debug, Clone, Serialize)]
-pub struct Activity {
-    pub path: String,
-    pub status: String,
-    pub author: String,
-    /// E-mail de l'auteur (sert à retrouver son identifiant GitHub, donc son surnom dans les contacts)
-    pub email: String,
-    pub date: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Changed {
     /// « A » ajouté, « M » modifié, « D » supprimé
@@ -562,16 +552,6 @@ impl Git {
         Ok(())
     }
 
-    /// Activité par fichier : pour chaque commit récent, les fichiers touchés (A/M/D), l'auteur et la date.
-    pub fn file_activity(&self, limit: usize) -> Result<Vec<Activity>> {
-        if !self.has_commits() {
-            return Ok(vec![]);
-        }
-        let n = limit.to_string();
-        let raw = self.run(&["log", "-n", &n, "--no-renames", "--name-status", "-z", "--format=%x01%an%x1f%aI%x1f%ae"])?;
-        Ok(parse_file_activity(&raw))
-    }
-
     /// Texte d'un fichier tel qu'il était dans un commit (pour comparer sans restaurer).
     pub fn file_at(&self, commit: &str, path: &str) -> Result<String> {
         no_option(commit)?;
@@ -860,37 +840,6 @@ pub fn parse_name_status(raw: &str) -> Vec<Changed> {
     let mut out = vec![];
     while let (Some(st), Some(path)) = (parts.next(), parts.next()) {
         out.push(Changed { status: st.chars().take(1).collect(), path: path.to_string() });
-    }
-    out
-}
-
-/// Lit `git log --no-renames --name-status -z --format=%x01%an%x1f%aI%x1f%ae`.
-pub fn parse_file_activity(raw: &str) -> Vec<Activity> {
-    let mut out = vec![];
-    let (mut author, mut date, mut email) = (String::new(), String::new(), String::new());
-    let mut toks = raw.split('\0');
-    fn push(out: &mut Vec<Activity>, status: &str, path: &str, author: &str, email: &str, date: &str) {
-        out.push(Activity { path: path.to_string(), status: status.chars().take(1).collect(), author: author.into(), email: email.into(), date: date.into() });
-    }
-    while let Some(t) = toks.next() {
-        if let Some(h) = t.trim_start_matches('\n').strip_prefix('\x01') {
-            // en-tête de commit (auteur, date, e-mail) ; le premier fichier peut être collé après un saut de ligne
-            let mut it = h.split('\x1f');
-            author = it.next().unwrap_or("").to_string();
-            date = it.next().unwrap_or("").to_string();
-            let rest = it.next().unwrap_or("");
-            let (e, first) = rest.split_once('\n').unwrap_or((rest, ""));
-            email = e.trim().to_string();
-            if !first.is_empty() {
-                if let Some(path) = toks.next() {
-                    push(&mut out, first, path, &author, &email, &date);
-                }
-            }
-        } else if !t.trim().is_empty() {
-            if let Some(path) = toks.next() {
-                push(&mut out, t.trim(), path, &author, &email, &date);
-            }
-        }
     }
     out
 }

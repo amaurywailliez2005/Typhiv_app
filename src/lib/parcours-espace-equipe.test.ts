@@ -15,12 +15,12 @@ const toasts = () => useStore.getState().toasts.map((t) => `${t.kind}: ${t.text}
 
 const repo = (name: string, extra: Partial<TeamRepo> = {}): TeamRepo => ({
   name, full_name: `labo/${name}`, private: true, html_url: `https://github.com/labo/${name}`, clone_url: `https://github.com/labo/${name}.git`,
-  description: null, pushed_at: "2026-12-01T10:00:00Z", can_write: true, local_path: null, ...extra,
+  description: null, pushed_at: "2026-12-01T10:00:00Z", can_write: true, can_admin: false, local_path: null, ...extra,
 });
 const rem = (id: string, due: string | null, extra: Partial<Reminder> = {}): Reminder => ({
   id, text: `Rappel ${id}`, due, project: null, author: "malik", created: "2026-12-01T08:00:00Z", done_by: null, done_at: null, ...extra,
 });
-const team = (extra: Partial<Team> = {}): Team => ({ login: "labo", avatar_url: "", repos: [repo("memoire")], reminders: [], reminders_error: null, topics: [], topics_error: null, subteams: [], everyone_sees_all: null, ...extra });
+const team = (extra: Partial<Team> = {}): Team => ({ login: "labo", avatar_url: "", repos: [repo("memoire")], reminders: [], reminders_error: null, topics: [], topics_error: null, subteams: [], all_subteams: true, owner: false, everyone_sees_all: null, ...extra });
 const out = (teams: Team[], extra: Partial<TeamsOut> = {}): TeamsOut => ({ teams, fetched_at: "2026-12-07T09:00:00Z", error: null, ...extra });
 
 beforeEach(() => {
@@ -217,7 +217,7 @@ const topic = (number: number, updated: string, extra: Partial<Topic> = {}): Top
   number, title: `Sujet ${number}`, body: "", author: "malik", created: "2026-12-01T08:00:00Z", updated, replies: 0, open: true, ...extra,
 });
 const redac = (extra: Partial<SubTeam> = {}): SubTeam => ({
-  slug: "redaction", name: "Rédaction", description: null, parent: null, repos: ["labo/memoire"], reminders: [], reminders_error: null, topics: [], topics_error: null, ...extra,
+  slug: "redaction", name: "Rédaction", description: null, parent: null, parent_slug: null, access: "member", secret: false, html_url: null, repos: ["labo/memoire"], reminders: [], reminders_error: null, topics: [], topics_error: null, ...extra,
 });
 
 describe("sous-équipes : rappels et projets", () => {

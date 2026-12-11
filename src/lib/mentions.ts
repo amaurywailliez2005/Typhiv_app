@@ -1,6 +1,7 @@
 // Commentaires qui vous visent : « // @momo : relis ce paragraphe ». Typhive prévient la personne visée (dans sa cloche) ;
 // rien n'est envoyé à personne et personne ne sait qui a ouvert quoi. Règles sans effet de bord, testées seules.
 import type { CommentItem } from "../api";
+import type { Directory } from "./directory";
 import { pathKey } from "./pinned";
 
 /** Réglage : vos autres noms pour les mentions (en plus de vos identifiants GitHub), ex. ["momo"]. */
@@ -35,8 +36,11 @@ export function parseNames(text: string): string[] {
   return [...new Set(text.split(/[\s,;]+/).map((x) => x.trim().replace(/^@+/, "").replace(/[._-]+$/, "")).filter((x) => valid.test(x)))];
 }
 
-/** Le commentaire vous vise-t-il ? */
-export const isForMe = (c: Pick<CommentItem, "author" | "message">, names: string[]) => names.length > 0 && mentionsIn(c).some((n) => names.includes(n));
+/** Le commentaire vous vise-t-il ? (par votre identifiant, votre vrai nom, votre surnom ou l'un de vos pseudos) */
+export const isForMe = (c: Pick<CommentItem, "author" | "message">, dir: Pick<Directory, "find">) => mentionsIn(c).some((n) => dir.find(n)?.me);
+
+/** Les « @mots » d'un commentaire qui ne correspondent à personne de connu. */
+export const unknownIn = (c: Pick<CommentItem, "author" | "message">, dir: Pick<Directory, "find">) => mentionsIn(c).filter((n) => !dir.find(n));
 
 /** Petite empreinte d'un texte (pour reconnaître un commentaire déjà annoncé, même s'il a changé de ligne). */
 function hash(s: string): string {
@@ -49,10 +53,10 @@ function hash(s: string): string {
 export const mentionKey = (root: string, c: Pick<CommentItem, "file" | "raw">) => `${pathKey(root)}|${c.file}|${hash(c.raw.trim())}`;
 
 /** Commentaires qui vous visent et pas encore annoncés. */
-export function newMentions(root: string, items: CommentItem[], names: string[], seen: Set<string>): CommentItem[] {
+export function newMentions(root: string, items: CommentItem[], dir: Pick<Directory, "find">, seen: Set<string>): CommentItem[] {
   const keys = new Set<string>();
   return items.filter((c) => {
-    if (!isForMe(c, names)) return false;
+    if (!isForMe(c, dir)) return false;
     const k = mentionKey(root, c);
     if (seen.has(k) || keys.has(k)) return false;
     keys.add(k);

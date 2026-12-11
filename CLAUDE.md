@@ -52,6 +52,10 @@ Dis toujours honnêtement ce qui n'a PAS été testé sur un vrai Windows ou un 
 - Espace « Équipe » (organisations GitHub, rappels dans `<équipe>/typhive-equipe/rappels.json`) : jamais testé contre un vrai GitHub ;
   une organisation qui restreint les applications tierces cache ses dépôts privés à Typhive tant qu'un administrateur ne l'a pas autorisé.
   Sous-équipes (teams GitHub, dépôt `typhive-equipe-<sous-équipe>`) et discussions (issues de ces dépôts) : jamais testées contre un vrai GitHub non plus.
+  Page « Équipes » (organigramme, membres, teams fermées) et projets en lecture seule (`src/lib/readonly.ts`) : testés contre un faux serveur, pas contre un vrai GitHub.
+  Outils d'administrateur (`org_admin.rs`, autorisation `admin:org`), renommage sur GitHub et choix automatique du compte : testés contre un faux serveur seulement ; déplacement vers un autre disque jamais essayé avec un vrai second disque.
+  Modèles d'équipe et de sous-équipe (`team_templates.rs`, dossier `modeles/` du dépôt de l'espace) : testés contre un faux serveur seulement. L'ancienne version (activation, propositions, éditeurs) a été retirée à la demande de l'utilisateur : rester simple.
+- Toute nouvelle commande Tauri qui reçoit `rootPath` se range dans `src/lib/readonly.ts` (lecture ou écriture) : un test le vérifie.
 - Réservations « ✋ je travaille dessus » : branche Git `typhive-claims`, jamais testée contre un vrai GitHub
   (une protection de branche pourrait en interdire la création).
 

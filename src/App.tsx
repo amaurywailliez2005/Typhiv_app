@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect } from "react";
 import { LocalBoundary } from "./components/ErrorBoundary";
-import { allSnippets, init, insertSnippet, pickAndOpenProject } from "./actions";
+import { allSnippets, closePages, init, insertSnippet, pickAndOpenProject } from "./actions";
 import { Modals } from "./components/Modals";
 import { ActivityBar, Banners, CommandPalette, NoticesPanel, ProblemsPanel, SpellMenu, StatusBar, Toasts, Welcome } from "./components/Shell";
 import { cx } from "./components/ui";
 import { combo } from "./lib/shortcuts";
 import { blockPageZoom } from "./lib/pinch";
 import { findAction, readOverrides } from "./lib/keymap";
+import { panelAllowed } from "./lib/readonly";
 import { runAction } from "./lib/run-action";
 import { FilesPanel } from "./panels/FilesPanel";
 import { GitPanel } from "./panels/GitPanel";
@@ -26,6 +27,8 @@ import { dismissModal, useStore } from "./store";
 // Chargés à la demande : l'éditeur (CodeMirror), la présentation et la visite guidée ne servent pas à afficher la page d'accueil.
 const Pane = lazy(() => import("./components/Pane").then((m) => ({ default: m.Pane })));
 const Presentation = lazy(() => import("./components/Presentation").then((m) => ({ default: m.Presentation })));
+const ContactsPage = lazy(() => import("./components/Contacts").then((m) => ({ default: m.ContactsPage })));
+const TeamsPage = lazy(() => import("./components/TeamsPage").then((m) => ({ default: m.TeamsPage })));
 const Tour = lazy(() => import("./components/Tour").then((m) => ({ default: m.Tour })));
 
 const TITLES = { files: "Fichiers", search: "Recherche", git: "Git", snippets: "Snippets", symbols: "Symboles et formules", refs: "Bibliographie et références", comments: "Commentaires de relecture", spell: "Orthographe", outline: "Plan du document", format: "Mise en forme", share: "Partage", ai: "Assistant IA" } as const;
@@ -55,12 +58,18 @@ export default function App() {
 function AppMain() {
   const ready = useStore((s) => s.ready);
   const panes = useStore((s) => s.panes);
-  const panel = useStore((s) => s.panel);
+  const wanted = useStore((s) => s.panel);
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const drop = useStore((s) => s.dropActive);
   const home = useStore((s) => s.home);
+  const teamsOpen = useStore((s) => s.teamsPage.open);
+  const contactsOpen = useStore((s) => s.contactsOpen);
+  const covered = home || teamsOpen || contactsOpen;
   const focusRoot = useStore((s) => s.panes[s.focus] ?? s.panes[0]);
   const project = useStore((s) => (focusRoot ? s.projects[focusRoot] : undefined));
+  const readOnly = useStore((s) => !!(focusRoot && s.readOnly[focusRoot]));
+  // Projet en lecture seule : un panneau qui ne sert qu'à modifier laisse la place à la liste des fichiers.
+  const panel = panelAllowed(wanted, readOnly) ? wanted : "files";
 
   useEffect(() => { void init(); }, []);
 
@@ -107,7 +116,7 @@ function AppMain() {
       <Banners />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <ActivityBar />
-        {sidebarOpen && !home && (project || panel === "snippets") && (
+        {sidebarOpen && !covered && (project || panel === "snippets") && (
           <aside className="flex w-[300px] shrink-0 flex-col border-r border-line bg-pane">
             <div className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-dim">
               {TITLES[panel]}{project && panes.length > 1 && <span className="ml-1 normal-case">· {project.name}</span>}
@@ -140,10 +149,12 @@ function AppMain() {
         )}
         <main className={cx("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", drop && "ring-2 ring-inset ring-acc")}>
           {/* La vue de démarrage recouvre les dossiers sans les fermer : leur éditeur et leur aperçu restent tels quels. */}
-          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden" ref={(el) => { if (el) { if (home) el.setAttribute("inert", ""); else el.removeAttribute("inert"); } }}>
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden" ref={(el) => { if (el) { if (covered) el.setAttribute("inert", ""); else el.removeAttribute("inert"); } }}>
             <Suspense fallback={null}>{panes.map((r, i) => <LocalBoundary key={r} label="dossier ouvert"><Pane index={i} root={r} /></LocalBoundary>)}</Suspense>
           </div>
           {(panes.length === 0 || home) && <div className="absolute inset-0 z-10 flex bg-bg"><Welcome /></div>}
+          {teamsOpen && <div className="absolute inset-0 z-20 flex bg-bg"><LocalBoundary label="équipes" onClose={closePages}><Suspense fallback={null}><TeamsPage /></Suspense></LocalBoundary></div>}
+          {contactsOpen && <div className="absolute inset-0 z-20 flex bg-bg"><LocalBoundary label="contacts" onClose={closePages}><Suspense fallback={null}><ContactsPage /></Suspense></LocalBoundary></div>}
           {drop && <div className="pointer-events-none absolute inset-0 grid place-items-center bg-acc/10 text-lg">Déposez pour importer dans le dossier sélectionné</div>}
         </main>
       </div>

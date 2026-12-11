@@ -8,6 +8,7 @@ import { basename, dirname } from "../lib/tree";
 import { t } from "../i18n";
 import { parseCodeSnippets, stringifyCodeSnippets } from "../lib/snippet-syntax";
 import { focusedRoot, toast, useStore } from "../store";
+import { refuseIfReadOnly } from "./access";
 import { guard, saveSettingsPatch } from "./base";
 import { refreshTree } from "./projects";
 
@@ -127,6 +128,7 @@ export async function importSnippets(scope: "global" | "project", root: string |
 
 export function insertSnippet(s: Snippet) {
   const root = focusedRoot();
+  if (refuseIfReadOnly(root)) return;
   const h = root ? editors[root] : undefined;
   if (!h) return toast("info", "Ouvrez un fichier .typ dans l'éditeur pour insérer un snippet.");
   h.insertSnippet(s.body);

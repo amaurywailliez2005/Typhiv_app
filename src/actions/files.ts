@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { deletesInstructions, renameLosesInstructions } from "../lib/instructions";
 import { followSpellOffRename, loadProjectWords } from "../spell-actions";
 import { askConfirm, askText, dirtyPaths, focusedRoot, getProject, toast, updateProject, useStore, type Project } from "../store";
+import { refuseIfReadOnly } from "./access";
 import { guard } from "./base";
 import { refreshTree } from "./projects";
 import { requestCompile } from "./compile";
@@ -67,6 +68,7 @@ const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const gitTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function setBuffer(root: string, path: string, text: string) {
+  if (refuseIfReadOnly(root)) return;
   updateProject(root, (p) => ({ buffers: { ...p.buffers, [path]: text } }));
   if (useStore.getState().settings.autosave) {
     const key = root + "\0" + path;
@@ -175,6 +177,7 @@ export async function reloadAll(root: string) {
 }
 
 export async function newFile(root: string, dir: string) {
+  if (refuseIfReadOnly(root)) return;
   const name = await askText({ title: "Nouveau fichier", label: `Nom du fichier${dir ? ` dans ${dir}/` : ""}`, initial: "", confirm: "Créer" });
   if (!name?.trim()) return;
   let rel = (dir ? dir + "/" : "") + name.trim().replace(/^\/+/, "");
@@ -187,6 +190,7 @@ export async function newFile(root: string, dir: string) {
 }
 
 export async function newFolder(root: string, dir: string) {
+  if (refuseIfReadOnly(root)) return;
   const name = await askText({ title: "Nouveau dossier", label: `Nom du dossier${dir ? ` dans ${dir}/` : ""}`, confirm: "Créer" });
   if (!name?.trim()) return;
   const rel = (dir ? dir + "/" : "") + name.trim().replace(/^\/+|\/+$/g, "");
@@ -197,6 +201,7 @@ export async function newFolder(root: string, dir: string) {
 }
 
 export async function renameEntry(root: string, path: string) {
+  if (refuseIfReadOnly(root)) return;
   const to = await askText({
     title: "Renommer ou déplacer",
     label: "Nouveau chemin (les références dans le code sont mises à jour)",
@@ -223,6 +228,7 @@ export async function moveEntry(root: string, path: string, dir: string) {
 }
 
 async function doRename(root: string, path: string, target: string, undo = true) {
+  if (refuseIfReadOnly(root)) return;
   // Les références sont réécrites sur le disque puis relues : une frappe pas encore enregistrée serait écrasée.
   if (!(await saveAll(root))) return toast("error", "Certains fichiers n'ont pas pu être enregistrés : rien n'a été déplacé.");
   const changed = await guard(() => api.renameEntry(root, path, target));
@@ -253,6 +259,7 @@ function forgetEntry(root: string, path: string) {
 }
 
 export async function deleteEntry(root: string, path: string) {
+  if (refuseIfReadOnly(root)) return;
   const p = getProject(root);
   if (p?.main === path) return toast("error", "C'est le fichier principal : désignez-en un autre (★) avant de le supprimer.");
   if (deletesInstructions(path, (p?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path))) return toast("error", "Le fichier des consignes de l'IA ne peut pas être supprimé (vous pouvez le déplacer ou le renommer : l'IA le retrouve partout). Pour ne plus l'utiliser, videz-le.");
@@ -285,6 +292,7 @@ export async function removeEntries(root: string, paths: string[]): Promise<stri
 }
 
 export async function setMainFile(root: string, path: string) {
+  if (refuseIfReadOnly(root)) return;
   if (await guard(async () => { await api.setMainFile(root, path); return true; })) {
     await refreshTree(root);
     updateProject(root, { compileMode: "main" });
@@ -295,6 +303,7 @@ export async function setMainFile(root: string, path: string) {
 }
 
 export async function importWithDialog(root: string) {
+  if (refuseIfReadOnly(root)) return;
   const picked = await openDialog({ multiple: true, directory: false, title: t("Importer des fichiers (images, PDF, .typ…)") });
   if (!picked) return;
   await importInto(root, Array.isArray(picked) ? picked : [picked]);
@@ -306,6 +315,7 @@ export async function importDropped(paths: string[]) {
 }
 
 async function importInto(root: string, paths: string[]) {
+  if (refuseIfReadOnly(root)) return;
   const p = getProject(root);
   if (!p) return;
   const allTypst = paths.every((x) => x.toLowerCase().endsWith(".typ"));

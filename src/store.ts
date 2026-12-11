@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api } from "./api";
 import type { OutboxItem } from "./lib/outbox";
 import type { Fault, SpellLang } from "./lib/spell";
-import type { AppInfo, Commit, Diag, Entry, GhUser, GitStatus, PreviewHit, Segment, Settings, Snippet, TeamsOut, TypstUpdate } from "./api";
+import type { AppInfo, Commit, Diag, Entry, ExtraAccess, TemplateInfo, GhUser, GitStatus, People, PreviewHit, Segment, Settings, Snippet, TeamsOut, TypstUpdate } from "./api";
 
 export type View = "both" | "code" | "preview";
 export interface Notice {
@@ -82,7 +82,11 @@ export type Modal =
   | { type: "confirm"; title: string; message: string; confirm: string; cancel?: string; danger: boolean; resolve: (v: boolean) => void }
   | { type: "choice"; title: string; message: string; options: ChoiceOption[]; resolve: (v: string | null) => void }
   /** thenDelete : dépôt à supprimer juste après la connexion (« owner/nom ») */
-  | { type: "login"; deleteAccess?: boolean; thenDelete?: string }
+  | { type: "login"; extra?: ExtraAccess; thenDelete?: string }
+  /** Créer une sous-équipe (`sub` absent) ou la modifier ; `parent` : contenante proposée. */
+  | { type: "subteam"; org: string; sub?: string; parent?: string }
+  /** Ajouter un modèle à l'équipe (`tpl` absent) ou changer celui-ci. */
+  | { type: "team-template"; org: string; sub: string | null; tpl?: TemplateInfo }
   /** pendingDelete : rouvre la confirmation de suppression de ce dépôt (après l’autorisation) */
   | { type: "git-manage"; pendingDelete?: string }
   | { type: "welcome-new"; tpl?: string; team?: string; sub?: string }
@@ -119,6 +123,16 @@ interface State {
   noticesOpen: boolean;
   /** Équipes (organisations GitHub) du compte connecté, avec leurs projets et leurs rappels ; null = pas encore lues. */
   teams: TeamsOut | null;
+  /** Page « Équipes » : ouverte ou non (par-dessus les dossiers, qui restent chargés), et ce qui y est choisi. */
+  teamsPage: { open: boolean; org: string | null; sub: string | null };
+  /** Modèles partagés, par équipe ou sous-équipe (clé : templatesKey). */
+  teamTemplates: Record<string, TemplateInfo[]>;
+  /** Page « Mes contacts » ouverte ? (jamais en même temps que la page « Équipes ») */
+  contactsOpen: boolean;
+  /** Projets en lecture seule : dossier → nom du projet sur GitHub (voir actions/access.ts). */
+  readOnly: Record<string, string>;
+  /** Membres de chaque organisation (clé : son nom en minuscules). */
+  teamPeople: Record<string, People>;
   /** Discussions déjà lues (voir lib/discussions.ts), gardées sur l'ordinateur pour chaque compte. */
   seenTopics: Record<string, string>;
   /** Boîte d'envoi de l'équipe (lib/outbox.ts) : écrit hors ligne, envoyé au retour d'internet ; gardée pour chaque compte. */
@@ -171,6 +185,11 @@ export const useStore = create<State>(() => ({
   notices: [],
   noticesOpen: false,
   teams: null,
+  teamsPage: { open: false, org: null, sub: null },
+  teamTemplates: {},
+  contactsOpen: false,
+  teamPeople: {},
+  readOnly: {},
   seenTopics: {},
   outbox: [],
   tour: null,

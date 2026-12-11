@@ -6,6 +6,7 @@ import { figSlug, renderImageTemplate, uniqueLabel } from "../lib/fig-label";
 import { isTypst } from "../lib/tree";
 import { pathFrom } from "../lib/relpath";
 import { askText, focusedRoot, getProject, toast, useStore } from "../store";
+import { refuseIfReadOnly } from "./access";
 import { guard } from "./base";
 import { refreshTree } from "./projects";
 import { saveAll, reloadAll } from "./files";
@@ -36,6 +37,7 @@ export function imageTemplate(): string {
 
 /** Appelé par l'éditeur quand une image est collée : ouvre la fenêtre de nommage. */
 export async function pasteImageFromClipboard(root: string, file: File) {
+  if (refuseIfReadOnly(root)) return;
   const buf = new Uint8Array(await file.arrayBuffer());
   let bin = "";
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
@@ -80,6 +82,7 @@ export async function loadRefs(root: string, force = false) {
 /** Met en forme le fichier Typst ouvert (typstyle) en gardant le curseur ; Ctrl+Alt+L. */
 export async function formatCurrent() {
   const root = focusedRoot();
+  if (refuseIfReadOnly(root)) return;
   const h = root ? editors[root] : undefined;
   const path = root ? getProject(root)?.active : null;
   if (!root || !h || !path || !/\.typ$/i.test(path)) return toast("info", "Ouvrez un fichier .typ pour le mettre en forme.");
@@ -108,6 +111,7 @@ export async function replaceInProject(root: string, options: SearchOptions, wit
 
 /** Renomme une étiquette <nom> et toutes les références @nom du projet. */
 export async function renameLabel(root: string, old: string) {
+  if (refuseIfReadOnly(root)) return;
   const to = await askText({ title: `Renommer l'étiquette <${old}>`, label: "Nouveau nom (toutes les références @" + old + " seront mises à jour)", initial: old, confirm: "Renommer" });
   const name = to?.trim().replace(/^[<@]|>$/g, "");
   if (!name || name === old) return;

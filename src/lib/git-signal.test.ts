@@ -24,6 +24,10 @@ describe("feu tricolore Git", () => {
     expect(gitSignal({ ...base, behind: 3, ahead: 1, files: [file()] }).level).toBe("receive");
     expect(gitSignal({ ...base, behind: 3 }).detail).toContain("3 version(s) plus récente(s)");
   });
+  it("lecture seule : rien à enregistrer ni à envoyer, mais une nouvelle version se voit", () => {
+    expect(gitSignal({ ...base, ahead: 1, files: [file()] }, true)).toMatchObject({ level: "ok", label: "À jour" });
+    expect(gitSignal({ ...base, behind: 1 }, true)).toMatchObject({ level: "receive", label: "À recevoir" });
+  });
   it("rouge aussi pour un conflit ou une fusion en cours", () => {
     expect(gitSignal({ ...base, files: [file(true)] })).toMatchObject({ level: "receive", label: "À résoudre" });
     expect(gitSignal({ ...base, in_merge: true })).toMatchObject({ level: "receive", label: "Fusion en cours" });

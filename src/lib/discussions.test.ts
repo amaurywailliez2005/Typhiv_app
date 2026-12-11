@@ -13,13 +13,13 @@ const rem = (id: string, due: string | null, done = false): Reminder => ({
   id, text: id, due, project: null, author: "alice", created: "2026-12-01T08:00:00Z", done_by: done ? "bob" : null, done_at: done ? "2026-12-02T08:00:00Z" : null,
 });
 const repo = (name: string): TeamRepo => ({
-  name, full_name: `Labo/${name}`, private: true, html_url: "", clone_url: "", description: null, pushed_at: null, can_write: true, local_path: null,
+  name, full_name: `Labo/${name}`, private: true, html_url: "", clone_url: "", description: null, pushed_at: null, can_write: true, can_admin: true, local_path: null,
 });
 const sub = (slug: string, extra: Partial<SubTeam> = {}): SubTeam => ({
-  slug, name: slug[0]!.toUpperCase() + slug.slice(1), description: null, parent: null, repos: [], reminders: [], reminders_error: null, topics: [], topics_error: null, ...extra,
+  slug, name: slug[0]!.toUpperCase() + slug.slice(1), description: null, parent: null, parent_slug: null, access: "member", secret: false, html_url: null, repos: [], reminders: [], reminders_error: null, topics: [], topics_error: null, ...extra,
 });
 const team = (login: string, extra: Partial<Team> = {}): Team => ({
-  login, avatar_url: "", repos: [], reminders: [], reminders_error: null, topics: [], topics_error: null, subteams: [], everyone_sees_all: null, ...extra,
+  login, avatar_url: "", repos: [], reminders: [], reminders_error: null, topics: [], topics_error: null, subteams: [], all_subteams: true, owner: false, everyone_sees_all: null, ...extra,
 });
 
 describe("noms des espaces (les mêmes que le moteur)", () => {

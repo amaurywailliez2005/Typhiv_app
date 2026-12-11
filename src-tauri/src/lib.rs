@@ -98,7 +98,7 @@ pub fn run() {
             // projets et fichiers
             cmd_projects::create_project, cmd_projects::open_project, cmd_projects::list_tree, cmd_projects::read_text, cmd_projects::read_blob, cmd_projects::write_text, cmd_projects::create_file, cmd_projects::create_dir,
             cmd_projects::delete_entry, cmd_projects::open_in_system, cmd_projects::rename_entry, cmd_projects::import_paths, cmd_projects::get_main_file, cmd_projects::set_main_file,
-            cmd_projects::search_project, cmd_projects::replace_project, cmd_projects::project_duplicate, cmd_projects::project_template_get, cmd_projects::project_template_set,
+            cmd_projects::search_project, cmd_projects::replace_project, cmd_projects::project_duplicate, cmd_projects::project_relocate, cmd_projects::project_rename_right, cmd_projects::project_template_get, cmd_projects::project_template_set,
             cmd_document::save_pasted_image, cmd_projects::zip_export, cmd_projects::zip_import,
             // modèles (personnels, dépôts GitHub, catalogue Typst Universe)
             cmd_projects::template_list, cmd_projects::template_refresh, cmd_projects::template_create, cmd_projects::template_save, cmd_projects::template_delete, cmd_projects::template_rename,
@@ -113,20 +113,20 @@ pub fn run() {
             cmd_document::backup_now, cmd_document::backup_list, cmd_document::backup_restore,
             // Git
             cmd_git::git_status, cmd_git::git_init, cmd_git::git_stage, cmd_git::git_stage_all, cmd_git::git_unstage, cmd_git::git_discard, cmd_git::git_commit, cmd_git::git_log, cmd_git::git_diff,
-            cmd_git::git_create_tag, cmd_git::git_delete_tag, cmd_git::git_share_tag, cmd_git::git_restore_version, cmd_git::git_file_at, cmd_git::git_changed_between, cmd_git::git_file_activity,
+            cmd_git::git_create_tag, cmd_git::git_delete_tag, cmd_git::git_share_tag, cmd_git::git_restore_version, cmd_git::git_file_at, cmd_git::git_changed_between,
             cmd_git::git_set_identity, cmd_git::git_pull, cmd_git::git_push, cmd_git::git_incoming,
             cmd_git::git_conflict_segments, cmd_git::git_resolve_conflicts, cmd_git::git_resolve_side, cmd_git::git_finish_merge, cmd_git::git_abort_merge,
             cmd_git::git_maintenance, cmd_git::git_repo_size, cmd_git::git_clean_preview, cmd_git::git_clean_untracked, cmd_git::git_remove_remote, cmd_git::git_remove_repo,
             cmd_git::claims_load, cmd_git::claims_set,
             // GitHub : connexion et comptes
             cmd_github::github_login_start, cmd_github::github_login_cancel, cmd_github::github_token_login, cmd_github::github_user, cmd_github::github_user_cached, cmd_github::github_logout,
-            cmd_github::github_accounts, cmd_github::github_switch,
+            cmd_github::github_accounts, cmd_github::github_switch, cmd_github::github_best_account,
             // GitHub : dépôts, partage, invitations
-            cmd_github::github_publish, cmd_github::github_list_repos, cmd_github::github_can_delete, cmd_github::github_delete_repo, cmd_github::github_clone, cmd_github::github_repo_info,
+            cmd_github::github_publish, cmd_github::github_list_repos, cmd_github::github_can_delete, cmd_github::github_delete_repo, cmd_github::github_clone, cmd_github::github_repo_info, cmd_github::github_rename_repo,
             cmd_github::github_set_visibility, cmd_github::github_collaborators, cmd_github::github_invite, cmd_github::github_remove_collaborator, cmd_github::github_cancel_invitation,
             cmd_github::github_received_invitations, cmd_github::github_answer_invitation,
-            cmd_team::team_list, cmd_team::team_clone, cmd_team::team_reminder,
-            cmd_team::team_topic_new, cmd_team::team_messages, cmd_team::team_reply, cmd_team::team_topic_open,
+            cmd_team::team_list, cmd_team::team_subteam, cmd_team::team_people, cmd_team::team_can_manage, cmd_team::team_admin, cmd_team::team_clone, cmd_team::team_reminder,
+            cmd_team::team_templates, cmd_team::team_templates_refresh, cmd_team::team_template_save, cmd_team::team_template_remove, cmd_team::team_template_copy, cmd_team::team_topic_new, cmd_team::team_messages, cmd_team::team_reply, cmd_team::team_topic_open,
             // assistant IA (facultatif, désactivé par défaut)
             cmd_ai::ai_key_set, cmd_ai::ai_key_status, cmd_ai::ai_chat, cmd_ai::ai_prompt, cmd_ai::ai_models, cmd_ai::project_functions,
         ])

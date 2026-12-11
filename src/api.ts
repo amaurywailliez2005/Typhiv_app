@@ -1,6 +1,7 @@
 // Pont typé vers les commandes Rust (src-tauri/src/lib.rs).
 // Les arguments sont en camelCase côté JS : Tauri les convertit en snake_case côté Rust.
 import { invoke } from "@tauri-apps/api/core";
+import { READ_ONLY, refuses } from "./lib/readonly";
 import { currentLang } from "./i18n";
 import { friendlySubject } from "./lib/commit-subject";
 
@@ -56,7 +57,7 @@ export interface UniTemplate {
   template_path: string; entrypoint: string; updated_at: number;
 }
 export interface UniCatalog { items: UniTemplate[]; fetched: number | null; stale: boolean }
-export interface TemplateInfo { id: string; name: string; description: string; source: string; preview: string | null }
+export interface TemplateInfo { id: string; name: string; description: string; source: string; preview: string | null; /** qui l'a partagé (modèles d'équipe) */ author: string | null }
 
 export interface PackageFetch { spec: string; ok: boolean; cached: boolean; error: string | null }
 
@@ -95,24 +96,55 @@ export interface GhUser { login: string; id: number; name: string; avatar_url: s
 export interface DeviceCode { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number }
 export interface Repo { name: string; full_name: string; private: boolean; html_url: string; clone_url: string; description: string | null }
 export interface Collaborator { login: string; avatar_url: string; role: "read" | "write" | "admin"; pending: boolean; invitation_id: number | null }
-export interface RepoInfo { owner: string; name: string; private: boolean; html_url: string; personal?: boolean }
+export interface RepoInfo { owner: string; name: string; private: boolean; html_url: string; personal?: boolean; can_write?: boolean; can_admin?: boolean }
 export interface Published { repo: Repo; pushed: boolean; note: string | null }
 /** Rappel interne à une équipe (fichier rappels.json du dépôt privé « typhive-equipe » de l'équipe). */
 export interface Reminder { id: string; text: string; due: string | null; project: string | null; author: string; created: string; done_by: string | null; done_at: string | null }
 /** Projet d'une équipe (dépôt d'une organisation GitHub). `local_path` : copie déjà présente sur cet ordinateur. */
-export interface TeamRepo { name: string; full_name: string; private: boolean; html_url: string; clone_url: string; description: string | null; pushed_at: string | null; can_write: boolean; local_path: string | null }
+export interface TeamRepo { name: string; full_name: string; private: boolean; html_url: string; clone_url: string; description: string | null; pushed_at: string | null; can_write: boolean; can_admin: boolean; local_path: string | null }
 /** Sujet de discussion d'un espace (une « issue » du dépôt privé de l'équipe ou de la sous-équipe). */
 export interface Topic { number: number; title: string; body: string; author: string; created: string; updated: string; replies: number; open: boolean }
 export interface Message { id: number; author: string; body: string; created: string }
 export interface ReplyOut { message: Message; topic: Topic }
-/** Sous-équipe (« team » GitHub) : `repos` = projets auxquels elle a accès (« equipe/projet »). */
-export interface SubTeam { slug: string; name: string; description: string | null; parent: string | null; repos: string[]; reminders: Reminder[]; reminders_error: string | null; topics: Topic[]; topics_error: string | null }
+/** Membre, membre d'une sous-équipe contenue, propriétaire de l'organisation, ou rien (on ne voit que le nom). */
+export type TeamAccess = "member" | "inherited" | "owner" | "none";
+/** Équipe d'une organisation (« team » GitHub) : `repos` = projets auxquels elle a accès (« organisation/projet »). */
+export interface SubTeam { slug: string; name: string; description: string | null; parent: string | null; parent_slug: string | null; access: TeamAccess; secret: boolean; html_url: string | null; repos: string[]; reminders: Reminder[]; reminders_error: string | null; topics: Topic[]; topics_error: string | null }
 export interface Team {
   login: string; avatar_url: string; repos: TeamRepo[]; reminders: Reminder[]; reminders_error: string | null;
   topics: Topic[]; topics_error: string | null; subteams: SubTeam[];
+  /** GitHub a-t-il donné la liste complète des équipes (sinon : seulement les siennes) ? */
+  all_subteams: boolean;
+  /** La personne connectée est-elle propriétaire de l'organisation ? */
+  owner: boolean;
   /** Tous les membres voient-ils tous les projets ? `null` : GitHub ne le dit pas à ce compte. */
   everyone_sees_all: boolean | null;
 }
+export interface Person { login: string; avatar_url: string }
+/** Membres d'une organisation, et de chacune de ses équipes (absente = GitHub ne l'a pas dit). */
+export interface People {
+  everyone: Person[]; subteams: Record<string, Person[]>;
+  /** Administrateurs et invitations en attente : vides si l'on n'est pas administrateur. */
+  admins: string[]; invited: PendingMember[];
+}
+export interface PendingMember { id: number; /** identifiant GitHub ou adresse e-mail */ name: string }
+/** Changement demandé par l'administrateur d'une équipe (voir org_admin.rs). `sub` : identifiant d'une sous-équipe. */
+export type OrgOp =
+  | { kind: "set_member"; who: string; admin: boolean }
+  | { kind: "remove_member"; login: string }
+  | { kind: "cancel_invitation"; id: number }
+  | { kind: "create_team"; name: string; description: string; parent: string | null; secret: boolean }
+  | { kind: "edit_team"; sub: string; name: string; description: string }
+  | { kind: "move_team"; sub: string; parent: string | null }
+  | { kind: "delete_team"; sub: string }
+  | { kind: "add_to_team"; sub: string; login: string }
+  | { kind: "remove_from_team"; sub: string; login: string }
+  | { kind: "give_project"; sub: string; repo: string; write: boolean }
+  | { kind: "take_project"; sub: string; repo: string };
+export interface OrgDone { pending: boolean; sub: string | null }
+export interface Relocated { path: string; left_behind: boolean; repo: string | null }
+/** Autorisation GitHub demandée seulement quand on en a besoin. */
+export type ExtraAccess = "delete_repo" | "admin:org";
 export interface TeamsOut { teams: Team[]; fetched_at: string | null; error: string | null }
 export type ReminderOp =
   | { kind: "add"; text: string; due: string | null; project: string | null }
@@ -124,7 +156,8 @@ export interface SearchOptions { query: string; case_sensitive: boolean; only: s
 export interface SearchHit { path: string; line: number; column: number; text: string }
 export interface Heading { level: number; title: string; line: number }
 
-const c = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
+/** Appelle le moteur. Un projet en lecture seule refuse ici toute commande qui le modifierait (voir lib/readonly.ts). */
+const c = <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => (refuses(cmd, args) ? Promise.reject(new Error(READ_ONLY)) : invoke<T>(cmd, args));
 
 export const api = {
   appInfo: () => c<AppInfo>("app_info"),
@@ -232,7 +265,6 @@ export const api = {
   gitShareTag: (rootPath: string, name: string, remove: boolean) => c<void>("git_share_tag", { rootPath, name, remove }),
   gitRestoreVersion: (rootPath: string, commit: string, force: boolean) => c<void>("git_restore_version", { rootPath, commit, force }),
   gitChangedBetween: (rootPath: string, a: string, b: string) => c<{ status: string; path: string }[]>("git_changed_between", { rootPath, a, b }),
-  gitFileActivity: (rootPath: string, limit: number) => c<{ path: string; status: string; author: string; email: string; date: string }[]>("git_file_activity", { rootPath, limit }),
   gitFileAt: (rootPath: string, commit: string, path: string) => c<string>("git_file_at", { rootPath, commit, path }),
   gitSetIdentity: (rootPath: string, name: string, email: string) => c<void>("git_set_identity", { rootPath, name, email }),
   gitPull: (rootPath: string) => c<PullOutcome>("git_pull", { rootPath }),
@@ -243,7 +275,7 @@ export const api = {
   gitFinishMerge: (rootPath: string, message: string | null) => c<void>("git_finish_merge", { rootPath, message }),
   gitAbortMerge: (rootPath: string) => c<void>("git_abort_merge", { rootPath }),
 
-  githubLoginStart: (deleteAccess = false) => c<DeviceCode>("github_login_start", { deleteAccess }),
+  githubLoginStart: (extra: ExtraAccess | null = null) => c<DeviceCode>("github_login_start", { extra }),
   githubCanDelete: () => c<boolean>("github_can_delete"),
   aiKeySet: (provider: string, key: string) => c<void>("ai_key_set", { provider, key }),
   aiKeyStatus: (provider: string) => c<boolean>("ai_key_status", { provider }),
@@ -270,6 +302,19 @@ export const api = {
   githubPublish: (rootPath: string, name: string, isPrivate: boolean, description: string, owner?: string | null, team?: string | null) =>
     c<Published>("github_publish", { rootPath, name, private: isPrivate, description, owner: owner ?? null, team: team ?? null }),
   teamList: (refresh: boolean) => c<TeamsOut>("team_list", { refresh }),
+  teamSubteam: (org: string, sub: string) => c<SubTeam>("team_subteam", { org, sub }),
+  teamPeople: (org: string, refresh: boolean) => c<People>("team_people", { org, refresh }),
+  teamCanManage: () => c<boolean>("team_can_manage"),
+  teamAdmin: (org: string, op: OrgOp) => c<OrgDone>("team_admin", { org, op }),
+  /** Modèles d'une équipe (`sub` null) ou d'une sous-équipe ; `refresh` : les relire sur GitHub. */
+  teamTemplates: (org: string, sub: string | null, refresh: boolean) => c<TemplateInfo[]>("team_templates", { org, sub, refresh }),
+  /** Relit ceux de toutes mes équipes (la liste arrive ensuite avec templateList). */
+  teamTemplatesRefresh: () => c<void>("team_templates_refresh"),
+  /** `source` : « mine:x », dossier d'un projet, ou null (garder les fichiers). */
+  teamTemplateSave: (org: string, sub: string | null, id: string | null, name: string, description: string, source: string | null) =>
+    c<TemplateInfo[]>("team_template_save", { org, sub, id, name, description, source }),
+  teamTemplateRemove: (org: string, sub: string | null, id: string) => c<TemplateInfo[]>("team_template_remove", { org, sub, id }),
+  teamTemplateCopy: (id: string) => c<string>("team_template_copy", { id }),
   teamClone: (cloneUrl: string, name: string) => c<string>("team_clone", { cloneUrl, name }),
   /** `sub` : une sous-équipe (son identifiant GitHub) ; `null` = toute l'équipe. */
   teamReminder: (org: string, sub: string | null, op: ReminderOp) => c<Reminder[]>("team_reminder", { org, sub, op }),
@@ -279,6 +324,13 @@ export const api = {
   teamTopicOpen: (org: string, sub: string | null, number: number, open: boolean) => c<Topic>("team_topic_open", { org, sub, number, open }),
   githubListRepos: () => c<Repo[]>("github_list_repos"),
   githubClone: (cloneUrl: string, parent: string) => c<string>("github_clone", { cloneUrl, parent }),
+  githubRenameRepo: (fullName: string, name: string) => c<string>("github_rename_repo", { fullName, name }),
+  githubBestAccount: (rootPath: string, prefer: string | null) => c<string | null>("github_best_account", { rootPath, prefer }),
+  /** Renomme ou déplace le dossier ; `repoName` : nouveau nom sur GitHub en même temps. */
+  /** Nom du projet sur GitHub (« propriétaire/nom »), `null` s'il n'y est pas ; erreur si l'on n'en est pas administrateur. */
+  projectRenameRight: (rootPath: string) => c<string | null>("project_rename_right", { rootPath }),
+  projectRelocate: (rootPath: string, o: { parent?: string; name?: string; repoName?: string }) =>
+    c<Relocated>("project_relocate", { rootPath, parent: o.parent ?? null, name: o.name ?? null, repoName: o.repoName ?? null }),
   githubRepoInfo: (rootPath: string) => c<RepoInfo | null>("github_repo_info", { rootPath }),
   githubSetVisibility: (rootPath: string, isPrivate: boolean) => c<boolean>("github_set_visibility", { rootPath, private: isPrivate }),
   githubCollaborators: (rootPath: string) => c<Collaborator[]>("github_collaborators", { rootPath }),

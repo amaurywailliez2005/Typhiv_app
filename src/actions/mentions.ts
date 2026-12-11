@@ -4,6 +4,8 @@
 // (Partie de src/actions.ts : les composants importent toujours depuis « ../actions ».)
 import { api, type CommentItem } from "../api";
 import { t } from "../i18n";
+import { buildDirectory, type Directory } from "../lib/directory";
+import { contactsOf } from "../lib/people";
 import { MENTION_NAMES_PREF, mentionKey, myNames, newMentions, rememberSeen } from "../lib/mentions";
 import { getProject, toast, useStore, type Notice } from "../store";
 import { setPref } from "./base";
@@ -35,6 +37,21 @@ export function currentMentionNames(): string[] {
   return myNames(s.settings.prefs, logins);
 }
 
+/**
+ * Les personnes que l'on peut citer avec « @ » : vous, votre carnet d'adresses, les membres de vos équipes, et les
+ * auteurs des versions du projet. Tout vient de ce que Typhive connaît déjà : rien n'est demandé à GitHub.
+ */
+export function directoryOf(root: string | null): Directory {
+  const s = useStore.getState();
+  const accounts = [...(s.user ? [s.user] : []), ...s.accounts];
+  return buildDirectory({
+    contacts: contactsOf(s.settings.prefs),
+    me: { accounts, nicknames: myNames(s.settings.prefs, []) },
+    logins: Object.values(s.teamPeople).flatMap((p) => p.everyone.map((x) => x.login)),
+    authors: (root ? getProject(root)?.log ?? [] : []).map((c) => ({ name: c.author, email: c.email })),
+  });
+}
+
 /** Enregistre vos autres noms (« momo »…). */
 export async function setMentionNames(names: string[]) {
   await setPref(MENTION_NAMES_PREF, names);
@@ -54,14 +71,14 @@ const running = new Set<string>();
  * annoncés, et les met dans la cloche. Renvoie le nombre de nouveaux.
  */
 export async function checkMentions(root: string, announce = true): Promise<number> {
-  const names = currentMentionNames();
-  if (!names.length || running.has(root)) return 0;
+  const dir = directoryOf(root);
+  if (!dir.people.some((p) => p.me) || running.has(root)) return 0;
   running.add(root);
   try {
     let items: CommentItem[];
     try { items = await api.scanComments(root); } catch { return 0; }
     if (!Array.isArray(items)) return 0;
-    const fresh = newMentions(root, items, names, new Set(seenList()));
+    const fresh = newMentions(root, items, dir, new Set(seenList()));
     if (!fresh.length) return 0;
     saveSeen(rememberSeen(seenList(), fresh.map((c) => mentionKey(root, c))));
     const project = getProject(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;

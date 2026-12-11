@@ -3,7 +3,9 @@
 import { api, errMsg, type Choice } from "../api";
 import { t } from "../i18n";
 import { withoutTeamNotices } from "../lib/notices";
+import { isReadOnly } from "../lib/readonly";
 import { askConfirm, getProject, toast, updateProject, useStore, type ChoiceDraft } from "../store";
+import { explainPullConflict } from "./access";
 import { guard, requireOnline } from "./base";
 import { saveAll, reloadAll } from "./files";
 
@@ -105,6 +107,13 @@ export async function gitPull(root: string, silent = false): Promise<boolean> {
   if (!(await saveAll(root))) { toast("error", "Certains fichiers n'ont pas pu être enregistrés : la récupération est reportée pour ne rien perdre."); return false; }
   const out = await guard(() => api.gitPull(root));
   if (!out) return false;
+  if (out.conflicts.length && isReadOnly(root)) {
+    // Impossible de choisir entre deux textes dans un projet qu'on ne peut pas modifier : on revient comme avant.
+    await guard(async () => { await api.gitAbortMerge(root); return true; });
+    await reloadAll(root);
+    explainPullConflict(root);
+    return false;
+  }
   if (out.conflicts.length) {
     toast("error", out.message);
     await loadConflicts(root, out.conflicts);
@@ -138,7 +147,7 @@ export async function gitSync(root: string, opts: { auto?: boolean } = {}) {
   // Récupération impossible (conflit, réseau, fichier non enregistré) : pas d'envoi, il serait refusé ou incomplet.
   if (!(await gitPull(root, true))) return;
   const p = getProject(root);
-  if ((p?.git?.ahead ?? 0) > 0) await gitPush(root, opts);
+  if ((p?.git?.ahead ?? 0) > 0 && !isReadOnly(root)) await gitPush(root, opts);
 }
 
 export async function backupNow(root: string) {

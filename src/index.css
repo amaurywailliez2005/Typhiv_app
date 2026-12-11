@@ -30,6 +30,8 @@
   /* Blocs de code ```langage : thème « Typst Light » de l'aperçu, éclairci pour rester lisible sur fond sombre */
   --raw-kw: #f0717d; --raw-const: #f06aa8; --raw-str: #5fc35a; --raw-esc: #4fbac6; --raw-com: #8b8b94; --raw-fn: #8aa3f0;
   --preview-bg: #0d0f14;
+  /* Pastilles des sous-équipes (page « Équipes ») */
+  --team-0: #6ea8fe; --team-1: #7cc98f; --team-2: #e5b567; --team-3: #f09483; --team-4: #c792ea; --team-5: #3cc4c4; --team-6: #f06aa8; --team-7: #a9b665;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -41,6 +43,7 @@
   /* Blocs de code ```langage : exactement les couleurs du thème « Typst Light » de l'aperçu (typst-library raw.rs) */
   --raw-kw: #d73948; --raw-const: #b60157; --raw-str: #198810; --raw-esc: #1d6c76; --raw-com: #74747c; --raw-fn: #4b69c6;
   --preview-bg: #dfe2ea;
+  --team-0: #1f5fbf; --team-1: #1f7a3c; --team-2: #8f5a00; --team-3: #b23a27; --team-4: #7a33a6; --team-5: #08757a; --team-6: #b01f6b; --team-7: #5c6a13;
 }
 
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
@@ -128,6 +131,13 @@ select, input, textarea { background: var(--bg); color: var(--fg); border: 1px s
 @keyframes pulse-box { 0% { opacity: 1; } 100% { opacity: 0; } }
 .locate-box { animation: pulse-box 1.6s ease-out forwards; }
 
+/* Organigramme des équipes : un trait descend de chaque équipe vers celles qu'elle contient. */
+.team-branch { list-style: none; margin: 0; padding: 0 0 0 20px; }
+.team-branch > li { position: relative; padding: 8px 0 0 18px; }
+.team-branch > li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid var(--line); }
+.team-branch > li:last-child::before { bottom: auto; height: 35px; }
+.team-branch > li::after { content: ""; position: absolute; left: 0; top: 33px; width: 18px; border-top: 2px solid var(--line); }
+
 /* Aperçu Markdown */
 .md h1, .md h2, .md h3 { font-weight: 700; margin: 1.1em 0 .4em; line-height: 1.25; }
 .md h1 { font-size: 1.7em; border-bottom: 1px solid #ddd; padding-bottom: .2em; } .md h2 { font-size: 1.35em; } .md h3 { font-size: 1.1em; }
@@ -172,4 +182,24 @@ select, input, textarea { background: var(--bg); color: var(--fg); border: 1px s
 html,
 body {
   touch-action: pan-x pan-y;
+}
+
+/* Barre de gauche : pastilles de couleur et noms (src/components/Rail.tsx) */
+.rail { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 48px; flex-shrink: 0; padding: 8px 0; background: var(--pane); border-right: 1px solid var(--line); user-select: none; }
+.rail-tools { display: flex; flex-direction: column; align-items: center; gap: 1px; width: 100%; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.rail-end { display: grid; gap: 2px; margin-top: auto; padding-top: 6px; }
+.rail-btn { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; gap: 1px; padding: 1px 0; color: var(--dim); }
+.rail-tile { position: relative; display: grid; place-items: center; width: 32px; height: 27px; border-radius: 9px; color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); transition: background .12s; }
+.rail-btn:hover .rail-tile { background: color-mix(in srgb, var(--c) 32%, transparent); }
+.rail-btn.is-active .rail-tile { background: var(--c); color: var(--pane); }
+.rail-name { display: none; width: 100%; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; line-height: 11px; letter-spacing: -.01em; }
+.rail-btn:hover .rail-name, .rail-btn.is-active .rail-name { color: var(--fg); }
+.rail-btn.is-active .rail-name { font-weight: 600; }
+.rail-badge { position: absolute; top: -4px; right: -6px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--bad); color: var(--pane); font-size: 9px; font-weight: 700; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--pane); }
+@media (min-height: 690px) {
+  .rail.has-names { width: 76px; }
+  .rail.has-names .rail-btn { width: 72px; }
+  .rail.has-names .rail-name { display: block; }
+  .rail.has-names .rail-end { grid-template-columns: 1fr 1fr; }
+  .rail.has-names .rail-end .rail-btn { width: 34px; }
 }

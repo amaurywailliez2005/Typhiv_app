@@ -103,7 +103,7 @@ export function OfficialTemplates({ tpls }: { tpls: TemplateInfo[] }) {
   }, [online]);
   useEffect(() => setShown(PAGE), [q]);
 
-  const builtin: Card[] = useMemo(() => tpls.filter((x) => x.source !== "Mes modèles").map((x) => ({ id: x.id, name: x.name, description: x.description, source: x.source, preview: x.preview, builtin: true })), [tpls]);
+  const builtin: Card[] = useMemo(() => tpls.filter((x) => x.source !== "Mes modèles" && !x.id.startsWith("team:")).map((x) => ({ id: x.id, name: x.name, description: x.description, source: x.source, preview: x.preview, builtin: true })), [tpls]);
   const word = q.trim().toLowerCase();
   const builtinShown = word ? builtin.filter((b) => `${b.name} ${b.description}`.toLowerCase().includes(word)) : builtin;
   const found = useMemo(() => searchUniverse(cat?.items ?? [], q), [cat, q]);

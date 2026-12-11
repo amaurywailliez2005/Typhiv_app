@@ -35,7 +35,7 @@ const box = () => useStore.getState().outbox;
 interface Gh { reminders: Reminder[]; topics: Topic[]; replies: Record<number, string[]>; down: boolean; refuse: string | null; calls: string[] }
 let gh: Gh;
 let next = 1;
-const team = (): Team => ({ login: "labo", avatar_url: "", repos: [], reminders: gh.reminders.map((r) => ({ ...r })), reminders_error: null, topics: gh.topics.map((x) => ({ ...x })), topics_error: null, subteams: [], everyone_sees_all: null });
+const team = (): Team => ({ login: "labo", avatar_url: "", repos: [], reminders: gh.reminders.map((r) => ({ ...r })), reminders_error: null, topics: gh.topics.map((x) => ({ ...x })), topics_error: null, subteams: [], all_subteams: true, owner: false, everyone_sees_all: null });
 const out = (): TeamsOut => ({ teams: [team()], fetched_at: "2026-12-08T09:00:00Z", error: null });
 const now = () => new Date().toISOString();
 
@@ -271,7 +271,7 @@ describe("à l'écran", { timeout: 30_000 }, () => {
     return (props: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(C, props));
   }
 
-  it("page d'accueil hors ligne : formulaires utilisables, envois en attente visibles avec « Annuler »", async () => {
+  it("page « Équipes » hors ligne : formulaires utilisables, envois en attente visibles avec « Annuler »", async () => {
     gh.reminders = [{ id: "r0", text: "Relire", due: null, project: null, author: "malik", created: "x", done_by: null, done_at: null }];
     gh.topics = [{ number: 50, title: "Planning", body: "", author: "malik", created: "x", updated: "x", replies: 0, open: true }];
     await loadTeams(true);
@@ -280,10 +280,10 @@ describe("à l'écran", { timeout: 30_000 }, () => {
     await changeReminder("labo", null, { kind: "delete", id: "r0" });
     await startTopic("labo", null, "Qui relit ?", "");
     await setTopicOpen("labo", null, 50, false);
-    const saved = { user: init.user, teams: init.teams, outbox: init.outbox, online: init.online };
-    Object.assign(init, { user, teams: useStore.getState().teams, outbox: useStore.getState().outbox, online: false });
+    const saved = { user: init.user, teams: init.teams, outbox: init.outbox, online: init.online, teamsPage: init.teamsPage };
+    Object.assign(init, { user, teams: useStore.getState().teams, outbox: useStore.getState().outbox, online: false, teamsPage: { open: true, org: "labo", sub: null } });
     try {
-      const html = (await render(async () => (await import("../components/TeamSection")).TeamSections))();
+      const html = (await render(async () => (await import("../components/TeamsPage")).TeamsPage))();
       expect(html).toContain("Rendre le chapitre 2");
       expect(html).toContain("Qui relit ?");
       expect(html).toContain("⏳ en attente d&#x27;envoi");

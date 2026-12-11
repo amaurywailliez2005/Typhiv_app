@@ -16,11 +16,12 @@ import { checkGrammar, checkSpelling, spellAutocorrect } from "../spell-actions"
 import { currentLang, t, type UiLang } from "../i18n";
 import { translateDiag, translateHint } from "../lib/typst-errors";
 import { insideMath } from "../lib/symbols";
-import { refCompletions, typstCompletions } from "../lib/completions";
+import { peopleCompletions, refCompletions, typstCompletions } from "../lib/completions";
 import { editors, refsCache } from "../lib/bridge";
-import { findByPrefix, followCursor, followJump, pasteImageFromClipboard, setBuffer, setPref } from "../actions";
+import { findByPrefix, followCursor, followJump, directoryOf, pasteImageFromClipboard, refuseIfReadOnly, setBuffer, setPref } from "../actions";
 import { CODE_SIZE, codeSizeOf, scaleCodeSize, zoomKey } from "../lib/zoom";
 import { attachPinch } from "../lib/pinch";
+import { isReadOnly } from "../lib/readonly";
 import { fnTip, projectFns, wordAt } from "../lib/fn-hover";
 import { api } from "../api";
 import { useStore } from "../store";
@@ -96,6 +97,13 @@ export function Editor({ root, path }: { root: string; path: string }) {
   };
 
   const extensions = (): Extension[] => [
+    // Lecture seule : le curseur, la sélection et la recherche marchent, mais aucun changement n'entre dans le texte,
+    // quel que soit le chemin (clavier, collage, insertion par un bouton). Le texte relu sur le disque, lui, passe (silent).
+    ...(isReadOnly(root) ? [
+      EditorState.readOnly.of(true),
+      EditorState.changeFilter.of(() => silent.current),
+      EditorView.domEventHandlers({ beforeinput: () => { refuseIfReadOnly(root); return false; } }),
+    ] : []),
     lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), history(), drawSelection(), indentOnInput(),
     bracketMatching(), closeBrackets(), highlightSelectionMatches(), highlightExtension,
     aiReviewExtension((key, accepted) => {
@@ -124,7 +132,7 @@ export function Editor({ root, path }: { root: string; path: string }) {
     EditorView.lineWrapping, EditorState.tabSize.of(2), typstLanguage, typstHighlight,
     autocompletion({
       maxRenderedOptions: 40, tooltipClass: () => "typhive-ac",
-      override: [typstCompletions(() => (useStore.getState().projects[root]?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path), () => projectFns(root, () => unsavedOf(root))), refCompletions(() => refsCache[root])],
+      override: [typstCompletions(() => (useStore.getState().projects[root]?.tree ?? []).filter((e) => !e.is_dir).map((e) => e.path), () => projectFns(root, () => unsavedOf(root))), refCompletions(() => refsCache[root]), peopleCompletions(() => directoryOf(root).people)],
     }),
     keymap.of([
       {
@@ -206,7 +214,7 @@ export function Editor({ root, path }: { root: string; path: string }) {
           ?? Array.from(cd?.items ?? []).filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).find((f): f is File => !!f);
         if (!img) return false; // texte normal : on laisse faire
         e.preventDefault();
-        void pasteImageFromClipboard(root, img);
+        void pasteImageFromClipboard(root, img); // refusé (avec un message) en lecture seule
         return true;
       },
     }),
@@ -234,12 +242,14 @@ export function Editor({ root, path }: { root: string; path: string }) {
         }
       } catch { /* ignoré */ }
     });
+    /** Action qui change le texte : refusée, avec un message, dans un projet en lecture seule. */
+    const edit = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => { if (!refuseIfReadOnly(root)) f(...a); };
     editors[root] = {
-      insert(t) {
+      insert: edit((t: string) => {
         v.dispatch(v.state.replaceSelection(t));
         v.focus();
-      },
-      insertSnippet(body) {
+      }),
+      insertSnippet: edit((body: string) => {
         const { from, to } = v.state.selection.main;
         if (hasFields(body)) {
           snippet(toCmTemplate(body))(v, null, from, to);
@@ -247,7 +257,7 @@ export function Editor({ root, path }: { root: string; path: string }) {
           v.dispatch(v.state.replaceSelection(body));
         }
         v.focus();
-      },
+      }),
       goTo(line, column) {
         const l = v.state.doc.line(Math.min(Math.max(line, 1), v.state.doc.lines));
         const pos = Math.min(l.from + Math.max(column - 1, 0), l.to);
@@ -268,23 +278,23 @@ export function Editor({ root, path }: { root: string; path: string }) {
       setFaults(faults) {
         v.dispatch({ effects: setFaults.of(faults) });
       },
-      replaceRange(from, to, text) {
+      replaceRange: edit((from: number, to: number, text: string) => {
         v.dispatch({ changes: { from, to, insert: text } });
-      },
+      }),
       cursor() {
         const pos = v.state.selection.main.from; // sélection : son début ; sinon le curseur
 
         const l = v.state.doc.lineAt(pos);
         return { line: l.number, column: pos - l.from + 1 };
       },
-      wrap(before, after, placeholder) {
+      wrap: edit((before: string, after: string, placeholder: string) => {
         const { from, to } = v.state.selection.main;
         const sel = v.state.sliceDoc(from, to);
         const inner = sel || placeholder;
         v.dispatch({ changes: { from, to, insert: before + inner + after }, selection: { anchor: from + before.length, head: from + before.length + inner.length } });
         v.focus();
-      },
-      linePrefix(prefix) {
+      }),
+      linePrefix: edit((prefix: string) => {
         const { from, to } = v.state.selection.main;
         const first = v.state.doc.lineAt(from).number;
         const last = v.state.doc.lineAt(to).number;
@@ -297,13 +307,14 @@ export function Editor({ root, path }: { root: string; path: string }) {
         }
         v.dispatch({ changes });
         v.focus();
-      },
+      }),
       getText: () => v.state.doc.toString(),
-      replaceAll(t) {
+      replaceAll: edit((t: string) => {
         const head = Math.min(v.state.selection.main.head, t.length);
         v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: head }, scrollIntoView: true });
-      },
+      }),
       aiDecide(key, accepted) {
+        if (accepted && refuseIfReadOnly(root)) return false;
         if (!resolveProposal(v, key, accepted)) return false;
         decide(root, key, accepted ? "ok" : "no");
         return true;
@@ -315,6 +326,7 @@ export function Editor({ root, path }: { root: string; path: string }) {
         return true;
       },
       expandPrefix(lookup) {
+        if (isReadOnly(root)) return false;
         const sel = v.state.selection.main;
         if (!sel.empty) return false;
         const l = v.state.doc.lineAt(sel.head);

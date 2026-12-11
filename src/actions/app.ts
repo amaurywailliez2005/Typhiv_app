@@ -10,6 +10,7 @@ import { detectLang, setLang, startI18n, t, type UiLang } from "../i18n";
 import { startNotifications } from "../notifications";
 import { warmSpelling } from "../spell-actions";
 import { askChoice, dismissToast, getProject, setToastText, toast, useStore } from "../store";
+import { watchAccess } from "./access";
 import { requireOnline, guard, openExternal, saveSettingsPatch } from "./base";
 import { leaveProjectDetailed, openProjectAt } from "./projects";
 import { importDropped } from "./files";
@@ -136,6 +137,7 @@ export async function init() {
   setInterval(() => void checkAppUpdate(), 6 * 3_600_000);
   if (useStore.getState().settings.prefs["tourDone"] !== true) setTimeout(() => { if (!useStore.getState().modal) useStore.setState({ tour: 0 }); }, 1200);
   watchSessions();
+  watchAccess();
   setInterval(autoSyncTick, 60_000);
   setInterval(() => void simpleTick(), 60_000);
   // Retour d'internet : en mode simple, les versions gardées hors ligne partent tout de suite.

@@ -7,11 +7,14 @@
 //   projects   ouvrir / fermer / dupliquer un projet, archives zip, modèles
 //   files      fichiers et onglets, enregistrement, renommage, import
 //   compile    compilation, aperçu, export, liens aperçu ⇄ code
+//   access     projets « lecture seule » : droits sur GitHub, verrou, copie modifiable
 //   git        versions, envoi et récupération, étiquettes, conflits, sauvegardes
 //   auto       ce que Typhive fait tout seul (mode simple, versions et sauvegardes automatiques)
 //   github     comptes GitHub
 //   claims     réservations « ✋ je travaille sur ce fichier »
 //   mentions   commentaires qui vous visent (« // @vous : … ») annoncés dans la cloche
+//   relocate   renommer un projet partout (ordinateur et GitHub), déplacer son dossier
+//   team-admin administrateur d'une équipe : membres, sous-équipes, projets confiés
 //   pinned     dossiers épinglés (menu « 📌 Épinglés »)
 //   team       espace « Équipe » (organisations GitHub) : projets communs et rappels internes
 //   snippets   snippets de l'application et du projet
@@ -21,11 +24,15 @@ export * from "./actions/app";
 export * from "./actions/projects";
 export * from "./actions/files";
 export * from "./actions/compile";
+export * from "./actions/access";
 export * from "./actions/git";
 export * from "./actions/auto";
 export * from "./actions/github";
 export * from "./actions/claims";
 export * from "./actions/team";
+export * from "./actions/team-admin";
+export * from "./actions/team-templates";
+export * from "./actions/relocate";
 export * from "./actions/pinned";
 export * from "./actions/mentions";
 export * from "./actions/snippets";

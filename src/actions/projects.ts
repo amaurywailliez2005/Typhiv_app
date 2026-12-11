@@ -16,9 +16,11 @@ import { saveAll, saveBeforeClosing, openFile, setActive } from "./files";
 import { requestCompile, releaseUrl, near } from "./compile";
 import { refreshGit } from "./git";
 import { syncNow } from "./auto";
-import { switchAccount } from "./github";
+import { chooseAccount, switchAccount } from "./github";
 import { loadClaims } from "./claims";
 import { checkMentions } from "./mentions";
+import { checkAccess, restoreAccess } from "./access";
+import { isReadOnly } from "../lib/readonly";
 import { loadProjectSnippets } from "./snippets";
 
 // ───────────────────────── projets ─────────────────────────
@@ -26,7 +28,7 @@ import { loadProjectSnippets } from "./snippets";
 export async function openProjectAt(root: string, pane?: number, opts?: { remember?: boolean }) {
   const main = await guard(() => api.openProject(root, opts?.remember !== false));
   if (main === undefined) return;
-  useStore.setState({ home: false });
+  useStore.setState((s) => ({ home: false, contactsOpen: false, teamsPage: { ...s.teamsPage, open: false } }));
   void loadProjectSnippets(root);
   void loadProjectWords(root);
   {
@@ -48,6 +50,7 @@ export async function openProjectAt(root: string, pane?: number, opts?: { rememb
     const go = await askConfirm({ title: "Fichiers non enregistrés", message: "Certaines modifications de ce dossier n'ont pas pu être enregistrées. Fermer quand même ?", confirm: "Fermer quand même", danger: true });
     if (!go) return;
   }
+  restoreAccess(root); // avant d'ouvrir les fichiers : un projet en lecture seule l'est dès la première seconde
   panes[target] = root;
   useStore.setState((st) => ({
     panes,
@@ -71,6 +74,7 @@ export async function openProjectAt(root: string, pane?: number, opts?: { rememb
   void loadClaims(root);
   void checkMentions(root); // commentaires « // @vous : … » arrivés depuis la dernière fois
   void loadTemplateFlag(root);
+  void chooseAccount(root).then(() => checkAccess(root)); // d'abord le bon compte, ensuite ses droits
   api.getSettings().then((settings) => useStore.setState({ settings })).catch(() => {});
 }
 
@@ -206,7 +210,7 @@ async function leaveSteps(root: string, askWhenClean: boolean): Promise<false | 
   })) === "close" ? "answered" : false;
   };
   const g = await api.gitStatus(root).catch(() => null);
-  if (!g || isLocalMode()) return justAsk();
+  if (!g || isLocalMode() || isReadOnly(root)) return justAsk(); // lecture seule : il n'y a rien à envoyer
   const changed = g.files.filter((f) => !f.conflicted).length;
   const q = leaveQuestion({ isRepo: g.is_repo, hasRemote: g.has_remote, inMerge: g.in_merge, changed, ahead: g.ahead, online: useStore.getState().online });
   if (q === "none") return justAsk();
@@ -232,6 +236,7 @@ async function leaveSteps(root: string, askWhenClean: boolean): Promise<false | 
 
 /** Bouton « Accueil » : ferme les projets ouverts (après les questions de `leaveProject`) et revient à la page de démarrage. */
 export async function goHome() {
+  useStore.setState((s) => ({ contactsOpen: false, teamsPage: { ...s.teamsPage, open: false } }));
   const { panes } = useStore.getState();
   for (const root of [...new Set(panes)]) {
     if (!(await leaveProject(root))) return;

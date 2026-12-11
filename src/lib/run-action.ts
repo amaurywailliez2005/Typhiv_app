@@ -1,8 +1,9 @@
 import {
-  closeTab, exportPdf, formatCurrent, locateInPreview, newFile, pickAndOpenProject, requestCompile, saveAll, toggleTheme,
+  closeTab, closePages, exportPdf, formatCurrent, locateInPreview, newFile, pickAndOpenProject, refuseIfReadOnly, requestCompile, saveAll, toggleTheme,
 } from "../actions";
 import { useStore, type Panel } from "../store";
 import type { ActionId } from "./keymap";
+import { isReadOnly, panelAllowed } from "./readonly";
 
 const PANEL_OF: Partial<Record<ActionId, Panel>> = {
   search: "search", files: "files", git: "git", snippets: "snippets", symbols: "symbols", refs: "refs", comments: "comments", spell: "spell", outline: "outline", format: "format",
@@ -13,7 +14,11 @@ export function runAction(id: ActionId) {
   const st = useStore.getState();
   const root = st.panes[st.focus] ?? st.panes[0];
   const panel = PANEL_OF[id];
-  if (panel) return useStore.setState({ panel, sidebarOpen: true });
+  if (panel) {
+    if (!panelAllowed(panel, isReadOnly(root))) return void refuseIfReadOnly(root);
+    closePages();
+    return useStore.setState({ panel, sidebarOpen: true });
+  }
   switch (id) {
     case "quickOpen": return useStore.setState({ quickOpen: !st.quickOpen });
     case "present": return useStore.setState({ presenting: !st.presenting });

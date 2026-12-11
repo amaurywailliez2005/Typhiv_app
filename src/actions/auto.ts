@@ -4,10 +4,11 @@ import { api, errMsg } from "../api";
 import { makeSchedule } from "../lib/schedule";
 import { t } from "../i18n";
 import { withoutTeamNotices } from "../lib/notices";
+import { isReadOnly } from "../lib/readonly";
 import { getProject, toast, useStore } from "../store";
 import { guard, isLocalMode, setPref, autoBackupOn, requireOnline } from "./base";
 import { saveAll, reloadAll } from "./files";
-import { okDespiteErrors, loadConflicts, refreshGit, gitSync } from "./git";
+import { okDespiteErrors, loadConflicts, refreshGit, gitPull, gitSync } from "./git";
 
 // ───────────────────────── Git en mode simple ─────────────────────────
 
@@ -53,6 +54,11 @@ export const NOT_SIGNED_IN = "Vous n'êtes pas connecté à GitHub dans Typhive 
  */
 export async function syncNow(root: string, opts: { silent?: boolean; push?: boolean; subject?: string; confirmErrors?: boolean } = {}): Promise<boolean> {
   if (syncing.has(root)) return true;
+  if (isReadOnly(root)) {
+    lastSimple.set(root, Date.now());
+    if (opts.silent && !useStore.getState().online) return true;
+    return gitPull(root, opts.silent); // rien à envoyer : on récupère seulement la dernière version
+  }
   if (opts.confirmErrors && !(await okDespiteErrors(root, "send"))) return false;
   syncing.add(root);
   lastSimple.set(root, Date.now());
@@ -144,6 +150,7 @@ export async function backupTick() {
   if (!autoBackupOn()) return;
   const now = Date.now();
   for (const root of useStore.getState().panes) {
+    if (isReadOnly(root)) continue; // rien ne peut y changer, et la version de l'équipe est sur GitHub
     if (!backupSchedule.due(root, now, 10 * 60_000)) continue;
     try {
       await api.backupNow(root);
@@ -175,7 +182,7 @@ export async function autoVersionTick() {
   const min = Number(useStore.getState().settings.prefs["autoVersionMin"] ?? 0);
   if (!min || simpleMode()) return;
   for (const root of useStore.getState().panes) {
-    if (Date.now() - (lastAuto.get(root) ?? 0) < min * 60_000) continue;
+    if (isReadOnly(root) || Date.now() - (lastAuto.get(root) ?? 0) < min * 60_000) continue;
     try {
       const g = await api.gitStatus(root);
       if (!g.is_repo || g.in_merge || g.identity_missing || g.files.length === 0) continue;

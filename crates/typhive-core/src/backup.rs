@@ -68,6 +68,14 @@ fn fingerprint(root: &Path) -> (u64, u64) {
     (h.finish(), total)
 }
 
+/// Le projet a changé de dossier : ses sauvegardes le suivent.
+pub fn follow(data: &Path, from: &Path, to: &Path) {
+    let (a, b) = (project_dir(data, from), project_dir(data, to));
+    if a.is_dir() && !b.exists() {
+        let _ = std::fs::rename(a, b);
+    }
+}
+
 pub fn list(data: &Path, root: &Path) -> Vec<Backup> {
     let dir = project_dir(data, root);
     let mut v = std::fs::read_dir(&dir)

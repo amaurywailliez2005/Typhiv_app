@@ -219,6 +219,20 @@ fn repo(owner: &str, kind: &str, name: &str, pushed: &str, push: bool) -> Repo {
 }
 
 #[test]
+fn the_right_to_write_is_read_from_github() {
+    assert_eq!(repo("labo", "Organization", "r", "", true).can_write(), Some(true));
+    assert_eq!(repo("labo", "Organization", "r", "", false).can_write(), Some(false));
+    let mut admin = repo("labo", "Organization", "r", "", false);
+    admin.permissions.as_mut().unwrap().admin = true;
+    assert_eq!(admin.can_write(), Some(true));
+    admin.archived = true;
+    assert_eq!(admin.can_write(), Some(false), "dépôt archivé : plus personne ne peut y écrire");
+    let mut unknown = repo("labo", "Organization", "r", "", true);
+    unknown.permissions = None;
+    assert_eq!(unknown.can_write(), None);
+}
+
+#[test]
 fn projects_are_grouped_by_team_most_recent_first() {
     let orgs = vec![Org { login: "Labo-B".into(), avatar_url: "a.png".into() }, Org { login: "vide".into(), avatar_url: String::new() }];
     let repos = vec![
@@ -329,9 +343,12 @@ async fn teams_projects_reminders_and_discussions_are_read_from_github() {
         (200, r#"[{"login":"labo","avatar_url":"l.png"},{"login":"asso","avatar_url":""}]"#.into()),
         (200, serde_json::to_string(&vec![repo("labo", "Organization", "memoire", "2026-12-01T00:00:00Z", true)]).unwrap()),
         (200, "[]".into()),
+        (200, r#"[{"role":"admin","state":"active","organization":{"login":"Asso"}},{"role":"member","state":"active","organization":{"login":"labo"}}]"#.into()),
+        (200, "[]".into()),
         (200, r#"{"login":"asso","default_repository_permission":"read"}"#.into()),
         (404, r#"{"message":"Not Found"}"#.into()),
         (404, r#"{"message":"Not Found"}"#.into()),
+        (403, r#"{"message":"Forbidden"}"#.into()),
         (200, r#"{"login":"labo"}"#.into()),
         (200, content_json(&rappels, "sha1")),
         (200, format!("[{TOPIC},{PULL}]")),
@@ -341,12 +358,15 @@ async fn teams_projects_reminders_and_discussions_are_read_from_github() {
     assert!(paths[0].starts_with("/user/orgs"));
     assert!(paths[1].starts_with("/user/repos?sort=pushed&affiliation=organization_member"));
     assert!(paths[2].starts_with("/user/teams"));
+    assert!(paths[3].starts_with("/user/memberships/orgs?state=active"));
     assert_eq!(
-        &paths[3..],
+        &paths[4..],
         [
+            "/orgs/asso/teams?per_page=100&page=1",
             "/orgs/asso",
             "/repos/asso/typhive-equipe/contents/rappels.json",
             "/repos/asso/typhive-equipe/issues?state=all&sort=updated&direction=desc&per_page=100",
+            "/orgs/labo/teams?per_page=100&page=1",
             "/orgs/labo",
             "/repos/labo/typhive-equipe/contents/rappels.json",
             "/repos/labo/typhive-equipe/issues?state=all&sort=updated&direction=desc&per_page=100",
@@ -355,6 +375,8 @@ async fn teams_projects_reminders_and_discussions_are_read_from_github() {
     let (asso, labo) = (&teams[0], &teams[1]);
     assert!(asso.reminders.is_empty() && asso.reminders_error.is_none(), "pas encore de rappels : aucune erreur");
     assert!(asso.topics.is_empty() && asso.topics_error.is_none(), "pas encore de discussion : aucune erreur");
+    assert_eq!((asso.owner, asso.all_subteams), (true, true));
+    assert_eq!((labo.owner, labo.all_subteams), (false, false), "liste des sous-équipes refusée : on le sait, sans bloquer");
     assert_eq!(asso.everyone_sees_all, Some(true));
     assert_eq!(labo.everyone_sees_all, None, "réglage non communiqué : inconnu");
     assert_eq!(labo.reminders[0].text, "Réunion lundi");
@@ -381,19 +403,21 @@ async fn subteams_get_their_own_projects_reminders_and_discussions() {
             {"id":9,"name":"Sans organisation","slug":"x"}
         ]"#.into()),
         (403, r#"{"message":"Forbidden"}"#.into()),
-        (200, serde_json::to_string(&vec![repo("labo", "Organization", "memoire", "", true), repo("labo", "Organization", "typhive-equipe-redaction", "", true)]).unwrap()),
+        (403, r#"{"message":"Forbidden"}"#.into()),
         (200, r#"{"login":"labo","default_repository_permission":"none"}"#.into()),
         (404, "{}".into()),
         (200, "[]".into()),
+        (200, serde_json::to_string(&vec![repo("labo", "Organization", "memoire", "", true), repo("labo", "Organization", "typhive-equipe-redaction", "", true)]).unwrap()),
         (200, content_json(&rappels, "s")),
         (200, format!("[{TOPIC}]")),
+        (403, r#"{"message":"Forbidden"}"#.into()),
         (404, "{}".into()),
         (404, "{}".into()),
     ]);
     let teams = fetch_teams(&GitHub::new("t").with_api(api)).await.unwrap();
     let paths: Vec<String> = log.lock().unwrap().iter().map(|r| r.path.clone()).collect();
-    assert!(paths[3].starts_with("/orgs/Labo/teams/figures/repos"));
-    assert!(paths[4].starts_with("/orgs/labo/teams/redaction/repos"));
+    assert!(paths[8].starts_with("/orgs/labo/teams/redaction/repos"));
+    assert!(paths[11].starts_with("/orgs/labo/teams/figures/repos"));
     assert_eq!(teams.len(), 1, "« Labo » et « labo » sont la même équipe ; une sous-équipe sans organisation est ignorée");
     let labo = &teams[0];
     assert_eq!(labo.everyone_sees_all, Some(false));
@@ -405,7 +429,9 @@ async fn subteams_get_their_own_projects_reminders_and_discussions() {
     assert_eq!(red.repos, ["labo/memoire"]);
     assert_eq!(red.reminders[0].text, "Relire la partie 3");
     assert_eq!(red.topics[0].title, "Plan du chapitre 2");
-    assert_eq!(fig.parent.as_deref(), Some("Rédaction"));
+    assert_eq!((fig.parent.as_deref(), fig.parent_slug.as_deref()), (Some("Rédaction"), Some("redaction")));
+    assert!(labo.subteams.iter().all(|s| s.access == Access::Member), "liste complète refusée : seules ses sous-équipes sont montrées");
+    assert!(!labo.all_subteams);
     assert!(fig.repos.is_empty(), "projets illisibles : liste vide, sans bloquer le reste");
     assert!(fig.topics.is_empty() && fig.topics_error.is_none());
     assert!(paths.contains(&"/repos/labo/typhive-equipe-redaction/contents/rappels.json".to_string()));
@@ -417,6 +443,8 @@ async fn an_old_connection_without_the_organizations_right_still_finds_teams_thr
     let (api, _) = serve(vec![
         (403, r#"{"message":"You need at least read:org scope"}"#.into()),
         (200, serde_json::to_string(&vec![repo("labo", "Organization", "memoire", "", true)]).unwrap()),
+        (403, r#"{"message":"You need at least read:org scope"}"#.into()),
+        (403, r#"{"message":"You need at least read:org scope"}"#.into()),
         (403, r#"{"message":"You need at least read:org scope"}"#.into()),
         (404, "{}".into()),
         (404, "{}".into()),
@@ -439,6 +467,8 @@ async fn an_expired_session_is_reported_instead_of_an_empty_list() {
 async fn a_broken_reminders_file_or_unreadable_discussions_do_not_hide_the_team() {
     let (api, _) = serve(vec![
         (200, r#"[{"login":"labo","avatar_url":""}]"#.into()),
+        (200, "[]".into()),
+        (200, "[]".into()),
         (200, "[]".into()),
         (200, "[]".into()),
         (200, "{}".into()),
@@ -470,20 +500,176 @@ fn gh_team(slug: &str, name: &str, parent: Option<&str>) -> typhive_core::github
     serde_json::from_value(serde_json::json!({ "id": 1, "name": name, "slug": slug, "parent": parent.map(|p| serde_json::json!({ "slug": p.to_lowercase(), "name": p })) })).unwrap()
 }
 
+fn slugs(v: &[SubTeam]) -> Vec<&str> {
+    v.iter().map(|s| s.slug.as_str()).collect()
+}
+
 #[test]
-fn subteams_are_attached_to_their_team_and_sorted() {
-    let mut teams = group_teams(&[Org { login: "Labo".into(), avatar_url: String::new() }], &[]);
-    attach_subteams(&mut teams, vec![
-        ("labo".into(), subteam_from(&gh_team("figures", "Figures", Some("Rédaction")), vec![])),
-        ("labo".into(), subteam_from(&gh_team("admin", "Admin", None), vec![])),
-        ("labo".into(), subteam_from(&gh_team("redaction", "Rédaction", None), vec!["labo/memoire".into()])),
-        ("labo".into(), subteam_from(&gh_team("redaction", "Rédaction", None), vec![])),
-        ("asso".into(), subteam_from(&gh_team("bureau", "Bureau", None), vec![])),
+fn every_visible_subteam_is_named_and_the_right_ones_can_be_entered() {
+    // redaction ⊃ chapitre ⊃ figures ; compta et bureau à part. La personne n'est membre que de « figures ».
+    let visible = vec![
+        gh_team("figures", "Figures", Some("chapitre")), gh_team("compta", "Compta", None), gh_team("chapitre", "Chapitre", Some("redaction")),
+        gh_team("redaction", "Rédaction", None), gh_team("bureau", "Bureau", None),
+    ];
+    let mine = vec![gh_team("figures", "Figures", Some("chapitre"))];
+    let list = build_subteams(&visible, &mine, false);
+    assert_eq!(slugs(&list), ["bureau", "compta", "redaction", "chapitre", "figures"], "chaque sous-équipe juste après celle qui la contient");
+    let access: Vec<Access> = list.iter().map(|s| s.access).collect();
+    assert_eq!(access, [Access::None, Access::None, Access::Inherited, Access::Inherited, Access::Member], "les accès remontent sur tous les niveaux");
+    // Propriétaire de l'organisation : plus rien n'est fermé, mais on distingue ce qui le concerne vraiment.
+    let owner: Vec<Access> = build_subteams(&visible, &mine, true).iter().map(|s| s.access).collect();
+    assert_eq!(owner, [Access::Owner, Access::Owner, Access::Inherited, Access::Inherited, Access::Member]);
+    // Membre de la contenante seulement : la contenue reste fermée (GitHub ne donne pas les accès vers le bas).
+    let top = build_subteams(&visible, &[gh_team("redaction", "Rédaction", None)], false);
+    assert_eq!(top.iter().find(|s| s.slug == "chapitre").unwrap().access, Access::None);
+}
+
+#[test]
+fn subteams_without_a_visible_parent_or_listed_twice_are_still_shown_once() {
+    // Une sous-équipe secrète n'est que dans « mes équipes » ; une contenante invisible ne fait pas disparaître la contenue.
+    let mut secret = gh_team("secrete", "Secrète", None);
+    secret.privacy = Some("secret".into());
+    secret.html_url = Some("javascript:alert(1)".into());
+    let list = build_subteams(&[gh_team("orpheline", "Orpheline", Some("cachee"))], &[secret, gh_team("orpheline", "Orpheline", Some("cachee"))], false);
+    assert_eq!(slugs(&list), ["orpheline", "secrete"]);
+    assert!(list[1].secret && !list[0].secret);
+    assert_eq!(list[1].html_url, None, "seule une adresse https est gardée");
+    assert_eq!(list[0].parent_slug.as_deref(), Some("cachee"));
+    assert!(build_subteams(&[], &[], true).is_empty());
+}
+
+#[test]
+fn an_endless_chain_of_parents_does_not_block_the_application() {
+    let loopy = vec![gh_team("a", "A", Some("b")), gh_team("b", "B", Some("a")), gh_team("c", "C", None)];
+    let list = build_subteams(&loopy, &loopy[..1], false);
+    assert!(slugs(&list).contains(&"c"));
+}
+
+#[test]
+fn a_list_saved_by_an_older_typhive_is_still_readable() {
+    let old = r#"{"slug":"redaction","name":"Rédaction","parent":null,"repos":["labo/memoire"]}"#;
+    let s: SubTeam = serde_json::from_str(old).unwrap();
+    assert_eq!((s.access, s.secret, s.parent_slug), (Access::Member, false, None), "avant, seules ses propres sous-équipes étaient gardées");
+    let t: Team = serde_json::from_str(r#"{"login":"labo"}"#).unwrap();
+    assert!(!t.owner && !t.all_subteams);
+}
+
+/// Serveur imité qui répond selon l'adresse demandée (l'ordre n'a pas d'importance). Le reste : 404.
+fn serve_paths(n: usize, routes: Vec<(&'static str, u16, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let log = Arc::new(Mutex::new(vec![]));
+    let l2 = log.clone();
+    std::thread::spawn(move || {
+        for _ in 0..n {
+            let Ok((mut s, _)) = listener.accept() else { return };
+            let mut buf = vec![];
+            let mut tmp = [0u8; 8192];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = s.read(&mut tmp).unwrap();
+                if n == 0 { break; }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            let head = String::from_utf8_lossy(&buf).to_string();
+            let path = head.split(' ').nth(1).unwrap_or("").split('?').next().unwrap().to_string();
+            let (status, body) = routes.iter().find(|(p, ..)| *p == path).map(|(_, c, b)| (*c, b.clone())).unwrap_or((404, "{}".into()));
+            l2.lock().unwrap().push(path);
+            let _ = s.write_all(format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    (url, log)
+}
+
+const ALL_TEAMS: &str = r#"[
+    {"id":1,"name":"Compta","slug":"compta","description":"Les comptes","privacy":"closed","html_url":"https://github.com/orgs/labo/teams/compta","parent":null},
+    {"id":7,"name":"Rédaction","slug":"redaction","privacy":"closed","parent":null}
+]"#;
+const MY_TEAMS: &str = r#"[{"id":7,"name":"Rédaction","slug":"redaction","parent":null,"organization":{"login":"labo"}}]"#;
+
+#[tokio::test]
+async fn a_closed_subteam_is_only_named_nothing_else_is_asked() {
+    let (api, log) = serve_paths(99, vec![
+        ("/user/orgs", 200, r#"[{"login":"labo"}]"#.into()),
+        ("/user/repos", 200, "[]".into()),
+        ("/user/teams", 200, MY_TEAMS.into()),
+        ("/user/memberships/orgs", 200, r#"[{"role":"member","state":"active","organization":{"login":"labo"}}]"#.into()),
+        ("/orgs/labo/teams", 200, ALL_TEAMS.into()),
     ]);
-    assert_eq!(teams.iter().map(|t| t.login.as_str()).collect::<Vec<_>>(), ["asso", "Labo"], "une équipe connue seulement par sa sous-équipe apparaît aussi");
-    let labo: Vec<&str> = teams[1].subteams.iter().map(|s| s.slug.as_str()).collect();
-    assert_eq!(labo, ["admin", "redaction", "figures"]);
-    assert_eq!(teams[1].subteams[1].repos, ["labo/memoire"], "en double : la première version est gardée");
+    let teams = fetch_teams(&GitHub::new("t").with_api(api.clone())).await.unwrap();
+    let labo = &teams[0];
+    assert!(labo.all_subteams && !labo.owner);
+    let compta = &labo.subteams[0];
+    assert_eq!((compta.name.as_str(), compta.access, compta.description.as_deref()), ("Compta", Access::None, Some("Les comptes")));
+    assert_eq!(compta.html_url.as_deref(), Some("https://github.com/orgs/labo/teams/compta"));
+    assert_eq!(labo.subteams[1].access, Access::Member);
+    assert!(!log.lock().unwrap().iter().any(|p| p.contains("compta")), "rien n'est lu dans une sous-équipe fermée : {:?}", log.lock().unwrap());
+    let before = log.lock().unwrap().len();
+    let e = read_subteam(&GitHub::new("t").with_api(api), "labo", compta).await.unwrap_err().to_string();
+    assert!(e.contains("pas membre") && e.contains("Compta"), "{e}");
+    assert_eq!(log.lock().unwrap().len(), before, "refusé sans même demander à GitHub");
+}
+
+#[tokio::test]
+async fn the_owner_reads_other_subteams_on_demand_and_keeps_what_was_read() {
+    let rappels = render_reminders(&apply(vec![], &add("Clôture", None, None), "malik", now(), "r1").unwrap());
+    let (api, log) = serve_paths(99, vec![
+        ("/user/orgs", 200, r#"[{"login":"labo"}]"#.into()),
+        ("/user/repos", 200, "[]".into()),
+        ("/user/teams", 200, MY_TEAMS.into()),
+        ("/user/memberships/orgs", 200, r#"[{"role":"admin","state":"active","organization":{"login":"Labo"}}]"#.into()),
+        ("/orgs/labo/teams", 200, ALL_TEAMS.into()),
+        ("/orgs/labo/teams/compta/repos", 200, serde_json::to_string(&vec![repo("labo", "Organization", "budget", "", true), repo("labo", "Organization", "typhive-equipe-compta", "", true)]).unwrap()),
+        ("/repos/labo/typhive-equipe-compta/contents/rappels.json", 200, content_json(&rappels, "s")),
+        ("/repos/labo/typhive-equipe-compta/issues", 200, format!("[{TOPIC}]")),
+    ]);
+    let gh = GitHub::new("t").with_api(api);
+    let teams = fetch_teams(&gh).await.unwrap();
+    assert!(teams[0].owner);
+    assert_eq!(teams[0].subteams[0].access, Access::Owner);
+    assert!(!log.lock().unwrap().iter().any(|p| p.contains("compta")), "pas relue à chaque vérification");
+
+    let compta = read_subteam(&gh, "labo", &teams[0].subteams[0]).await.unwrap();
+    assert_eq!(compta.repos, ["labo/budget"], "le dépôt technique n'est pas un projet");
+    assert_eq!((compta.reminders[0].text.as_str(), compta.topics.len()), ("Clôture", 1));
+
+    let tmp = tempfile::tempdir().unwrap();
+    cache_set_teams(tmp.path(), "alice", &teams, "2026-12-10T10:00:00Z").unwrap();
+    cache_set_subteam(tmp.path(), "alice", "LABO", &compta).unwrap();
+    assert_eq!(load_cache(tmp.path(), "alice").teams[0].subteams[0], compta);
+    // La vérification suivante ne vide pas ce qui avait été lu…
+    let mut again = teams.clone();
+    keep_on_demand(&load_cache(tmp.path(), "alice").teams, &mut again);
+    assert_eq!(again[0].subteams[0].reminders, compta.reminders);
+    // …mais ne redonne jamais le contenu d'une sous-équipe devenue fermée.
+    let mut closed = teams.clone();
+    closed[0].subteams[0].access = Access::None;
+    keep_on_demand(&load_cache(tmp.path(), "alice").teams, &mut closed);
+    assert!(closed[0].subteams[0].reminders.is_empty() && closed[0].subteams[0].repos.is_empty());
+}
+
+#[tokio::test]
+async fn members_are_read_per_subteam_and_kept_offline() {
+    let (api, log) = serve_paths(99, vec![
+        ("/orgs/labo/members", 200, r#"[{"login":"alice","avatar_url":"a.png"},{"login":"malik"}]"#.into()),
+        ("/orgs/labo/teams/redaction/members", 200, r#"[{"login":"malik","avatar_url":"m.png","inherited":true}]"#.into()),
+        ("/orgs/labo/teams/compta/members", 403, "{}".into()),
+    ]);
+    let many: Vec<String> = ["redaction", "compta"].iter().map(|s| s.to_string()).chain((0..60).map(|i| format!("t{i}"))).collect();
+    let p = fetch_people(&GitHub::new("t").with_api(api), "labo", &many, false).await.unwrap();
+    assert_eq!(p.everyone.len(), 2);
+    assert_eq!(p.subteams["redaction"][0].login, "malik");
+    assert!(!p.subteams.contains_key("compta"), "refusé : inconnu, et non « personne »");
+    assert_eq!(log.lock().unwrap().len(), 1 + MAX_PEOPLE_TEAMS, "nombre d'échanges limité");
+    let tmp = tempfile::tempdir().unwrap();
+    cache_set_people(tmp.path(), "alice", "Labo", &p).unwrap();
+    cache_set_teams(tmp.path(), "alice", &[], "2026-12-10T10:00:00Z").unwrap();
+    assert_eq!(load_cache(tmp.path(), "alice").people["labo"], p, "une nouvelle liste d'équipes garde les membres connus");
+}
+
+#[tokio::test]
+async fn members_that_cannot_be_read_are_reported() {
+    let (api, _) = serve_paths(1, vec![("/orgs/labo/members", 401, "{}".into())]);
+    assert!(fetch_people(&GitHub::new("t").with_api(api), "labo", &[], true).await.unwrap_err().to_string().contains("reconnectez-vous"));
 }
 
 #[tokio::test]
@@ -614,7 +800,7 @@ fn topics_stay_sorted_by_latest_activity() {
 fn the_local_copy_keeps_subteam_spaces_and_opened_discussions() {
     let tmp = tempfile::tempdir().unwrap();
     let mut teams = group_teams(&[Org { login: "labo".into(), avatar_url: String::new() }], &[]);
-    attach_subteams(&mut teams, vec![("labo".into(), subteam_from(&gh_team("redaction", "Rédaction", None), vec![]))]);
+    teams[0].subteams = build_subteams(&[], &[gh_team("redaction", "Rédaction", None)], false);
     cache_set_teams(tmp.path(), "alice", &teams, "2026-12-07T10:00:00Z").unwrap();
     let list = apply(vec![], &add("Rappel de sous-équipe", None, None), "alice", now(), "r1").unwrap();
     cache_set_reminders(tmp.path(), "alice", "labo", Some("redaction"), &list).unwrap();

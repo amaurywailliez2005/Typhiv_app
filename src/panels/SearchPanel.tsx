@@ -13,6 +13,7 @@ export function SearchPanel({ project }: { project: Project }) {
   const [scope, setScope] = useState<"proj" | "cur">("proj");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const pv = useStore((s) => s.previewHits);
+  const readOnly = useStore((s) => !!s.readOnly[root]);
 
   useEffect(() => {
     editors[root]?.highlight(q || null, cs);
@@ -48,10 +49,10 @@ export function SearchPanel({ project }: { project: Project }) {
   return (
     <div className="space-y-2 px-3 pb-4">
       <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher dans le code et l'aperçu" className="w-full px-2 py-1.5 text-[12px]" />
-      <div className="flex gap-1">
+      {!readOnly && <div className="flex gap-1">
         <input value={repl} onChange={(e) => setRepl(e.target.value)} placeholder="Remplacer par" className="min-w-0 flex-1 px-2 py-1.5 text-[12px]" />
         <Btn disabled={!q || !hits.length} onClick={() => void replaceAll()}>Tout</Btn>
-      </div>
+      </div>}
       <div className="flex items-center gap-2">
         <Seg value={scope} onChange={setScope} options={[["proj", "Projet"], ["cur", "Fichier ouvert"]]} />
         <label className="flex gap-1 text-[11px] text-dim"><input type="checkbox" checked={cs} onChange={(e) => setCs(e.target.checked)} />Aa</label>

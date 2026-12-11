@@ -194,7 +194,7 @@ async fn device_flow_pending_then_done() {
         (200, r#"{"error":"slow_down","interval":10}"#),
         (200, r#"{"access_token":"gho_xyz","token_type":"bearer","scope":"repo"}"#),
     ]);
-    let dc = device_start("CID", &web, false).await.unwrap();
+    let dc = device_start("CID", &web, &[]).await.unwrap();
     assert_eq!(dc.user_code, "ABCD-1234");
     assert_eq!(device_poll("CID", &dc.device_code, &web).await.unwrap(), PollResult::Pending);
     assert_eq!(device_poll("CID", &dc.device_code, &web).await.unwrap(), PollResult::SlowDown);
@@ -207,9 +207,9 @@ async fn device_flow_pending_then_done() {
 
 #[tokio::test]
 async fn device_flow_errors() {
-    assert!(device_start("", "http://127.0.0.1:1", false).await.unwrap_err().to_string().contains("Client ID"));
+    assert!(device_start("", "http://127.0.0.1:1", &[]).await.unwrap_err().to_string().contains("Client ID"));
     let (web, _) = serve(vec![(200, r#"{"error":"device_flow_disabled"}"#), (200, r#"{"error":"expired_token"}"#), (200, r#"{"error":"access_denied"}"#)]);
-    assert!(device_start("C", &web, false).await.unwrap_err().to_string().contains("Device Flow"));
+    assert!(device_start("C", &web, &[]).await.unwrap_err().to_string().contains("Device Flow"));
     assert_eq!(device_poll("C", "d", &web).await.unwrap(), PollResult::Expired);
     assert_eq!(device_poll("C", "d", &web).await.unwrap(), PollResult::Denied);
 }

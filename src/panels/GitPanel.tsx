@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  gitCommit, gitDeleteTag, gitDiscard, gitInit, gitPull, gitPush, gitRestoreVersion, gitSync, loadConflicts, openFile, saveSettingsPatch,
+  copyToEdit, gitCommit, gitDeleteTag, gitDiscard, gitInit, gitPull, gitPush, gitRestoreVersion, gitSync, loadConflicts, openFile, saveSettingsPatch,
   AUTO_VERSION_SUBJECT, setPref, setSimpleMode, simpleMinutes, syncNow,
 } from "../actions";
 import type { FileStatus } from "../api";
@@ -32,6 +32,7 @@ export function GitPanel({ project }: { project: Project }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
+  const readOnly = useStore((s) => !!s.readOnly[root]);
   const syncBtn = useStore((s) => s.settings.prefs["syncButton"] === true);
   const simple = useStore((s) => s.settings.prefs["gitSimple"] === true);
   useStore((s) => s.settings.prefs["gitSimpleMin"]); // relit le délai quand il change
@@ -79,6 +80,31 @@ export function GitPanel({ project }: { project: Project }) {
           : git.behind > 0
             ? { text: "Des changements ont été faits en ligne par d'autres personnes.", tone: "border-acc/60 bg-acc/10", action: ["Récupérer", () => void run("pull", () => gitPull(root))] }
             : { text: git.has_remote ? "Tout est à jour." : "Tout est enregistré. Ce projet n'est pas encore sur GitHub.", tone: "border-ok/50 bg-ok/10" };
+
+  if (readOnly) {
+    return (
+      <div className="space-y-4 px-3 pb-6">
+        <div className={cx("space-y-2 rounded border p-3", git.behind > 0 ? "border-acc/60 bg-acc/10" : "border-ok/50 bg-ok/10")}>
+          <div className="flex items-center justify-between text-[11px] text-dim"><span>⎇ {git.branch}</span><span className="flex items-center gap-2">{!online && <span className="text-warn">Hors ligne</span>}<RefreshBtn /></span></div>
+          <div>{git.behind > 0 ? "Une version plus récente est en ligne." : "Vous avez la dernière version connue."}</div>
+          <Btn kind={git.behind > 0 ? "primary" : "plain"} disabled={!!busy} title="Récupérer les changements faits en ligne" onClick={() => void run("pull", () => gitPull(root))}>↓ Récupérer{git.behind ? ` (${git.behind})` : ""}</Btn>
+        </div>
+        {(changes.length > 0 || git.ahead > 0) && (
+          <section className="space-y-2 rounded border border-warn/60 bg-warn/10 p-3 text-[12px]">
+            <p>Ce dossier contient des modifications faites avant la lecture seule. Elles ne peuvent pas être envoyées, mais rien n'est perdu : faites votre copie modifiable pour continuer avec elles.</p>
+            {changes.map((f) => (
+              <div key={f.path} className="flex items-center gap-1.5">
+                <button className="min-w-0 flex-1 truncate text-left font-mono hover:text-acc" onClick={() => useStore.setState({ modal: { type: "diff", root, path: f.path, staged: false } })} data-no-i18n>{f.path}</button>
+                <button className="text-dim underline hover:text-fg" title="Remet ce fichier comme dans le projet d'origine" onClick={() => void gitDiscard(root, f.path)}>Remettre l'original</button>
+              </div>
+            ))}
+            <Btn onClick={() => void copyToEdit(root)}>Faire ma copie modifiable…</Btn>
+          </section>
+        )}
+        <History project={project} showAuto={showAuto} setShowAuto={setShowAuto} open={open} setOpen={setOpen} readOnly />
+      </div>
+    );
+  }
 
   const history = <History project={project} showAuto={showAuto} setShowAuto={setShowAuto} open={open} setOpen={setOpen} />;
 
@@ -195,8 +221,10 @@ function ModeSwitch({ simple }: { simple: boolean }) {
   );
 }
 
-function History({ project, showAuto, setShowAuto, open, setOpen }: {
+function History({ project, showAuto, setShowAuto, open, setOpen, readOnly = false }: {
   project: Project; showAuto: boolean; setShowAuto: (v: boolean) => void; open: string | null; setOpen: (v: string | null) => void;
+  /** Projet en lecture seule : on peut regarder et comparer les versions, pas y revenir ni les étiqueter. */
+  readOnly?: boolean;
 }) {
   const root = project.root;
   const git = project.git!;
@@ -236,10 +264,10 @@ function History({ project, showAuto, setShowAuto, open, setOpen }: {
                   {c.body && <p className="whitespace-pre-wrap text-[12px] text-dim">{c.body}</p>}
                   <div className="font-mono text-[10px] text-dim">{c.short}</div>
                   <div className="flex flex-wrap gap-1">
-                    <Btn onClick={() => void gitRestoreVersion(root, c.hash, c.short, c.subject)}>{i === 0 ? "Annuler les modifications en cours" : "Revenir à cette version"}</Btn>
+                    {!readOnly && <Btn onClick={() => void gitRestoreVersion(root, c.hash, c.short, c.subject)}>{i === 0 ? "Annuler les modifications en cours" : "Revenir à cette version"}</Btn>}
                     <Btn onClick={() => useStore.setState({ modal: { type: "compare", root, a: c.hash, b: i === 0 ? (project.log[1]?.hash ?? "") : "" } })}>Comparer…</Btn>
-                    <Btn onClick={() => useStore.setState({ modal: { type: "tag", root, commit: c.hash } })}>Étiqueter</Btn>
-                    {c.tags.map((t) => <Btn key={t} kind="ghost" onClick={() => void gitDeleteTag(root, t)}>Retirer « {t} »</Btn>)}
+                    {!readOnly && <Btn onClick={() => useStore.setState({ modal: { type: "tag", root, commit: c.hash } })}>Étiqueter</Btn>}
+                    {!readOnly && c.tags.map((t) => <Btn key={t} kind="ghost" onClick={() => void gitDeleteTag(root, t)}>Retirer « {t} »</Btn>)}
                   </div>
                 </div>
               )}

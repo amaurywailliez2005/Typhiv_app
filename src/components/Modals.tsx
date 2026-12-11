@@ -7,7 +7,7 @@ import {
   afterLogin, rememberAccount, createFromTemplate, createProjectNamed, gitCreateTag, guard, loadTeams, openExternal, openProjectAt, publishToTeam, refreshGit, saveAsTemplate, saveSettingsPatch, setIdentity,
 } from "../actions";
 import { repoNameFrom } from "../lib/team";
-import { api, errMsg, type DeviceCode, type LoginEvent, type Repo, type TemplateInfo } from "../api";
+import { api, errMsg, type DeviceCode, type ExtraAccess, type LoginEvent, type Repo, type TemplateInfo } from "../api";
 import { toast, useStore } from "../store";
 import { Btn, Field, cx, timeAgo } from "./ui";
 import { isUniId, prettyName, uniId } from "../lib/universe";
@@ -22,6 +22,9 @@ import { ReadyModal } from "./ReadyModal";
 import { GitManageModal } from "./GitManage";
 import { Dialog, closeModal } from "./Dialog";
 import { DiscussionModal } from "./Discussion";
+import { SubteamModal } from "./TeamAdmin";
+import { TeamTemplateModal } from "./TeamTemplates";
+import { canEnter } from "../lib/team-tree";
 import { subLabel } from "../lib/discussions";
 
 const close = closeModal;
@@ -33,7 +36,7 @@ export function Modals() {
     case "prompt": return <PromptModal m={modal} />;
     case "confirm": return <ConfirmModal m={modal} />;
     case "choice": return <ChoiceModal m={modal} />;
-    case "login": return <LoginModal deleteAccess={modal.deleteAccess} thenDelete={modal.thenDelete} />;
+    case "login": return <LoginModal extra={modal.extra} thenDelete={modal.thenDelete} />;
     case "git-manage": return <GitManageModal pendingDelete={modal.pendingDelete} />;
     case "welcome-new": return <NewProjectModal initialTpl={modal.tpl} team={modal.team} sub={modal.sub} />;
     case "clone": return <CloneModal initial={modal.url} />;
@@ -43,6 +46,8 @@ export function Modals() {
     case "settings": return <SettingsModal onClose={close} />;
     case "paste-image": return <PasteImageModal m={modal} onClose={close} />;
     case "clean-comments": return <CleanCommentsModal root={modal.root} onClose={close} />;
+    case "team-template": return <TeamTemplateModal org={modal.org} sub={modal.sub} tpl={modal.tpl} />;
+    case "subteam": return <SubteamModal org={modal.org} sub={modal.sub} parent={modal.parent} />;
     case "help": return <HelpModal onClose={close} />;
     case "my-templates": return <MyTemplates />;
     case "save-template": return <SaveTemplateModal root={modal.root} />;
@@ -91,7 +96,7 @@ function ChoiceModal({ m }: { m: Extract<NonNullable<ReturnType<typeof useStore.
   );
 }
 
-function LoginModal({ deleteAccess, thenDelete }: { deleteAccess?: boolean; thenDelete?: string }) {
+function LoginModal({ extra, thenDelete }: { extra?: ExtraAccess; thenDelete?: string }) {
   const settings = useStore((s) => s.settings);
   const [code, setCode] = useState<DeviceCode | null>(null);
   const [clientId, setClientId] = useState(settings.github_client_id ?? "");
@@ -103,7 +108,7 @@ function LoginModal({ deleteAccess, thenDelete }: { deleteAccess?: boolean; then
   useEffect(() => {
     const un = listen<LoginEvent>("github-login", (e) => {
       const p = e.payload;
-      if (p.status === "done" && p.user) { useStore.setState({ user: p.user, modal: deleteAccess ? { type: "git-manage", pendingDelete: thenDelete } : null }); toast("success", `Connecté en tant que ${p.user.login}`); void afterLogin(); }
+      if (p.status === "done" && p.user) { useStore.setState({ user: p.user, modal: extra === "delete_repo" ? { type: "git-manage", pendingDelete: thenDelete } : null }); toast("success", extra === "admin:org" ? "C'est autorisé : vous pouvez maintenant gérer l'équipe." : `Connecté en tant que ${p.user.login}`); void afterLogin(); }
       else if (p.status !== "cancelled") { setCode(null); setErr(p.status === "expired" ? "Le code a expiré, recommencez." : p.error ?? "Échec de la connexion"); }
     });
     return () => { void un.then((f) => f()); void api.githubLoginCancel().catch(() => {}); };
@@ -114,7 +119,7 @@ function LoginModal({ deleteAccess, thenDelete }: { deleteAccess?: boolean; then
     if (!useStore.getState().online) return setErr("Vous êtes hors ligne : la connexion à GitHub a besoin d'internet.");
     try {
       if (clientId.trim() !== (settings.github_client_id ?? "")) await saveSettingsPatch({ github_client_id: clientId.trim() || null });
-      const c = await api.githubLoginStart(deleteAccess);
+      const c = await api.githubLoginStart(extra);
       setCode(c);
       void openExternal(c.verification_uri);
     } catch (e) { setErr(errMsg(e)); }
@@ -192,7 +197,7 @@ function TeamChoice({ value, onChange }: { value: string; onChange: (v: string) 
 function SubChoice({ org, value, onChange }: { org: string; value: string; onChange: (v: string) => void }) {
   const teams = useStore((s) => s.teams);
   const team = teams?.teams.find((x) => x.login.toLowerCase() === org.toLowerCase());
-  const subs = team?.subteams ?? [];
+  const subs = (team?.subteams ?? []).filter(canEnter);
   if (!subs.length && !value) return null;
   return (
     <Field label="Sous-équipe">
@@ -225,7 +230,7 @@ function NewProjectModal({ initialTpl, team, sub: sub0 }: { initialTpl?: string;
     void api.universeList().then(async (c) => {
       const u = c.items.find((x) => uniId(x) === initialTpl);
       if (!u || !alive) return;
-      setExtra({ id: initialTpl, name: prettyName(u.name), description: u.description, source: `Typst Universe · v${u.version}`, preview: null });
+      setExtra({ id: initialTpl, name: prettyName(u.name), description: u.description, source: `Typst Universe · v${u.version}`, preview: null, author: null });
       const img = await api.universeThumb(u.name, u.version).catch(() => null);
       if (img && alive) setExtra((e) => (e ? { ...e, preview: img } : e));
     }).catch(() => {});
@@ -236,11 +241,12 @@ function NewProjectModal({ initialTpl, team, sub: sub0 }: { initialTpl?: string;
     void api.templateList().then(setTpls).catch(() => {});
     if (online) {
       setRefreshing(true);
-      void api.templateRefresh().then(() => api.templateList().then(setTpls)).catch(() => {}).finally(() => setRefreshing(false));
+      const ofTeams = useStore.getState().user ? api.teamTemplatesRefresh().catch(() => {}) : null;
+      void Promise.all([api.templateRefresh().catch(() => {}), ofTeams]).then(() => api.templateList().then(setTpls)).catch(() => {}).finally(() => setRefreshing(false));
     }
   }, [online]);
   const pick = async () => { const d = await openDialog({ directory: true, title: t("Dossier parent") }); if (typeof d === "string") setParent(d); };
-  const cards: TemplateInfo[] = [{ id: "", name: "Projet vide", description: "Une page A4 et un titre, rien d'autre.", source: "", preview: null }, ...(extra ? [extra] : []), ...tpls];
+  const cards: TemplateInfo[] = [{ id: "", name: "Projet vide", description: "Une page A4 et un titre, rien d'autre.", source: "", preview: null, author: null }, ...(extra ? [extra] : []), ...tpls];
   const remove = async (id: string) => { await api.templateDelete(id).catch((e) => toast("error", errMsg(e))); setTpls(await api.templateList()); if (tpl === id) setTpl(""); };
   return (
     <Dialog title="Nouveau projet" wide>

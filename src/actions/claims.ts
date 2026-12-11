@@ -4,6 +4,7 @@ import { api } from "../api";
 import { personName } from "../lib/people";
 import { t } from "../i18n";
 import { askConfirm, getProject, toast, useStore } from "../store";
+import { refuseIfReadOnly } from "./access";
 import { guard } from "./base";
 
 // ───────────────────────── réservation douce des fichiers ─────────────────────────
@@ -37,6 +38,7 @@ export async function loadClaims(root: string) {
  * sans commit ni envoi du travail en cours (branche technique `typhive-claims`).
  */
 export async function toggleClaim(root: string, path: string) {
+  if (refuseIfReadOnly(root)) return;
   if (!getProject(root)?.git?.is_repo) return toast("info", "Activez l'historique (Git) du projet pour partager vos réservations avec vos collègues.");
   // Rapide : on part des réservations déjà connues (relues toutes les 2 minutes) au lieu de relire GitHub d'abord.
   // Si elles ont changé entre-temps, GitHub refuse l'envoi et Typhive relit puis recommence ; une réservation d'une

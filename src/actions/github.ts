@@ -53,7 +53,27 @@ export async function afterLogin() {
   const root = useStore.getState().panes[useStore.getState().focus];
   const u = useStore.getState().user;
   // Un projet publié ou ouvert sous ce compte s'en souvient pour la prochaine fois.
-  if (root && u && !accountOfProject(useStore.getState().settings.prefs, root)) await rememberAccount(root, u.login);
+  if (!root || !u || accountOfProject(useStore.getState().settings.prefs, root)) return;
+  // …sauf si c'est un autre de vos comptes qui a accès à ce projet.
+  const best = useStore.getState().accounts.length > 1 ? await api.githubBestAccount(root, u.login).catch(() => null) : null;
+  if (!best || best.toLowerCase() === u.login.toLowerCase()) await rememberAccount(root, u.login);
+}
+
+/**
+ * Plusieurs comptes connectés : à l'ouverture d'un projet, Typhive passe tout seul sur celui qui peut le modifier (ou au
+ * moins le lire), et s'en souvient. Sans réponse de GitHub, ou si aucun compte n'y a accès, rien ne change.
+ */
+export async function chooseAccount(root: string) {
+  const s = useStore.getState();
+  const before = s.user?.login;
+  if (!before || s.accounts.length < 2 || !s.online) return;
+  const best = await api.githubBestAccount(root, accountOfProject(s.settings.prefs, root) ?? null).catch(() => null);
+  const now = useStore.getState();
+  if (!best || now.user?.login !== before || !now.panes.includes(root) || best.toLowerCase() === before.toLowerCase()) return;
+  await switchAccount(best, true);
+  if (useStore.getState().user?.login.toLowerCase() !== best.toLowerCase()) return;
+  await rememberAccount(root, best);
+  toast("info", t("Ce projet appartient à votre compte « {login} » : Typhive l'utilise maintenant.", { login: best }));
 }
 
 export async function rememberAccount(root: string, login: string | null) {

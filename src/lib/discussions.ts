@@ -1,6 +1,7 @@
 // Discussions d'équipe : espaces (toute l'équipe ou une sous-équipe), sujets « non lus », sans effet de bord.
 // Les noms des dépôts techniques suivent exactement ceux du moteur (crates/typhive-core/src/team.rs : space_repo, topic_key).
 import type { Reminder, SubTeam, Team, TeamRepo, Topic } from "../api";
+import { canEnter, isInvolved } from "./team-tree";
 
 export const TEAM_REPO = "typhive-equipe";
 
@@ -29,11 +30,11 @@ export interface Space {
 
 export const subLabel = (s: SubTeam) => (s.parent ? `${s.parent} › ${s.name}` : s.name);
 
-/** Tous les espaces de discussion : chaque équipe, puis chacune de ses sous-équipes. */
+/** Espaces de discussion qui concernent la personne : chaque organisation, puis les équipes dont elle fait partie. */
 export function allSpaces(teams: Team[]): Space[] {
   return teams.flatMap((t) => [
     { org: t.login, sub: null, label: null, topics: t.topics ?? [] },
-    ...(t.subteams ?? []).map((s) => ({ org: t.login, sub: s.slug, label: subLabel(s), topics: s.topics ?? [] })),
+    ...(t.subteams ?? []).filter(isInvolved).map((s) => ({ org: t.login, sub: s.slug, label: subLabel(s), topics: s.topics ?? [] })),
   ]);
 }
 
@@ -91,12 +92,12 @@ export interface SpaceView extends Space {
   repos: TeamRepo[];
 }
 
-/** Espaces d'une équipe : toute l'équipe d'abord, puis chaque sous-équipe dont on fait partie. */
+/** Espaces d'une organisation : tout le monde d'abord, puis chaque équipe où l'on peut entrer. */
 export function teamSpaces(team: Team): SpaceView[] {
   const byName = new Map(team.repos.map((r) => [r.full_name.toLowerCase(), r]));
   return [
     { org: team.login, sub: null, label: null, topics: team.topics ?? [], topics_error: team.topics_error ?? null, reminders: team.reminders, reminders_error: team.reminders_error, repos: team.repos },
-    ...(team.subteams ?? []).map((s) => ({
+    ...(team.subteams ?? []).filter(canEnter).map((s) => ({
       org: team.login, sub: s.slug, label: subLabel(s), topics: s.topics ?? [], topics_error: s.topics_error ?? null,
       reminders: s.reminders ?? [], reminders_error: s.reminders_error ?? null,
       repos: (s.repos ?? []).map((n) => byName.get(n.toLowerCase())).filter((r): r is TeamRepo => !!r),

@@ -3,6 +3,7 @@ import { t } from "./i18n";
 import { saveSettingsPatch } from "./actions";
 import { findFaults, langAt, normalizeLang, warmSpeller, type Fault, type SpellLang } from "./lib/spell";
 import { useStore, toast } from "./store";
+import { isReadOnly } from "./lib/readonly";
 import { isSpellOff, renameInSpellOff, spellOffList, toggleSpellOff, type SpellOff } from "./lib/spell-scope";
 
 const DICT_FILE = ".typhive-dictionary.json";
@@ -125,7 +126,7 @@ export async function removeWord(root: string | null, lang: string, word: string
 /** Vérifie un fichier .typ et mémorise le résultat (utilisé par l'éditeur, la barre d'état et le panneau). */
 export async function checkSpelling(root: string, path: string, text: string): Promise<Fault[]> {
   const key = root + "\0" + path;
-  if (!spellEnabled() || !/\.typ$/i.test(path) || spellOffFor(root, path)) {
+  if (!spellEnabled() || isReadOnly(root) || !/\.typ$/i.test(path) || spellOffFor(root, path)) {
     if (useStore.getState().faults[key]?.length) useStore.setState((s) => ({ faults: { ...s.faults, [key]: [] } }));
     return [];
   }
@@ -181,7 +182,7 @@ const grammarCapWarned = new Set<string>();
 export async function checkGrammar(root: string, path: string, text: string): Promise<Fault[]> {
   const key = root + "\0" + path;
   const set = (f: Fault[]) => useStore.setState((s) => ({ grammarFaults: { ...s.grammarFaults, [key]: f } }));
-  if (!grammarEnabled() || !/\.typ$/i.test(path) || !useStore.getState().online || spellOffFor(root, path)) { if (useStore.getState().grammarFaults[key]?.length) set([]); return []; }
+  if (!grammarEnabled() || isReadOnly(root) || !/\.typ$/i.test(path) || !useStore.getState().online || spellOffFor(root, path)) { if (useStore.getState().grammarFaults[key]?.length) set([]); return []; }
   if (lastChecked.get(key) === text) return useStore.getState().grammarFaults[key] ?? [];
   try {
     const zones = await api.spellZones(text);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  closeFolder, revealFolder, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, pickAndOpenProject, setActive,
+  closeFolder, copyToEdit, moveProject, renameBlocked, renameProject, revealFolder, closeTab, loadClaims, isMyClaim, claimWho, toggleClaim, compileTarget, duplicateProject, finishTemplateEdit, toggleTemplateFlag, updateTemplate, exportDoc, toggleFollow, openProjectAt, pickAndOpenProject, setActive,
   setCompileMode, setPref, setView,
 } from "../actions";
 import { currentLang, t } from "../i18n";
@@ -25,6 +25,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
   const tplName = useStore((s) => s.templateOf[root]);
   const templateEdit = useStore((s) => s.templateEdit[root]);
   const claims = useStore((s) => s.claims[root]);
+  const readOnly = useStore((s) => s.readOnly[root]);
   const bannerHiddenFor = useStore((s) => s.settings.prefs["templateBannerHidden"]);
   const bannerHidden = Array.isArray(bannerHiddenFor) && bannerHiddenFor.includes(root);
   const setBanner = (hide: boolean) => {
@@ -35,6 +36,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<number | null>(null);
   const pct = live ?? clampPreviewPct(savedPct);
+  const noRename = useStore((s) => renameBlocked(s, root));
   const livePct = useRef<number | null>(null);
   const stopDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => stopDrag.current?.(), []);
@@ -98,7 +100,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
                   onClick={() => { setPdfMenu(false); useStore.setState({ modal: { type: "ready", root } }); }}>✓ Prêt à rendre ? Vérifier avant d'envoyer…</button>
                 <div className="my-1 border-t border-line" />
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "pdf", "ask"); }}>PDF — enregistrer sous…</button>
-                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "pdf", "build"); }}>PDF — dossier build/ du projet</button>
+                {!readOnly && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "pdf", "build"); }}>PDF — dossier build/ du projet</button>}
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" title="Norme d'archivage PDF/A-2b, parfois exigée pour un travail de diplôme ou une administration. Même rendu que le PDF normal."
                   onClick={() => { setPdfMenu(false); void exportDoc(root, "pdfa", "ask"); }}>PDF/A (archivage) — enregistrer sous…</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setPdfMenu(false); void exportDoc(root, "png", "ask"); }}>Images PNG (une par page)…</button>
@@ -106,7 +108,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
               </div>
             )}
           </div>
-          <Btn title="Zip, polices, fichiers inutilisés, images lourdes" onClick={() => useStore.setState({ modal: { type: "tools", root } })}>Outils</Btn>
+          {!readOnly && <Btn title="Zip, polices, fichiers inutilisés, images lourdes" onClick={() => useStore.setState({ modal: { type: "tools", root } })}>Outils</Btn>}
           <div className="relative">
             <Btn title="Changer ou fermer le dossier" onClick={() => setDirMenu(!dirMenu)}>Dossier ▾</Btn>
             {dirMenu && (
@@ -115,12 +117,18 @@ export function Pane({ index, root }: { index: number; root: string }) {
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); useStore.setState({ modal: { type: "welcome-new" } }); }}>Nouveau projet…</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); useStore.setState({ modal: { type: "clone" } }); }}>Cloner depuis GitHub… <span className="text-dim">Ctrl+Maj+O</span></button>
                 <div className="my-1 border-t border-line" />
+                {!templateEdit && <>
+                {!noRename && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" title="Change le nom du dossier sur l'ordinateur et, si vous le voulez, du projet sur GitHub" onClick={() => { setDirMenu(false); void renameProject(root); }}>Renommer le projet…</button>}
+                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" title="Le range ailleurs sur l'ordinateur ; rien ne change sur GitHub" onClick={() => { setDirMenu(false); void moveProject(root); }}>Déplacer le dossier…</button>
+                </>}
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" title="Montre ce dossier dans l'Explorateur de fichiers" onClick={() => { setDirMenu(false); void revealFolder(root); }}>Ouvrir l'emplacement du dossier</button>
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); useStore.setState({ modal: { type: "git-manage" } }); }}>Gérer Git et GitHub…</button>
-                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void duplicateProject(root); }}>Dupliquer ce projet…</button>
-                {tplName && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void updateTemplate(root); }}>Mettre à jour le modèle</button>}
+                {readOnly
+                  ? <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void copyToEdit(root); }}>Faire ma copie modifiable…</button>
+                  : <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void duplicateProject(root); }}>Dupliquer ce projet…</button>}
+                {tplName && !readOnly && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void updateTemplate(root); }}>Mettre à jour le modèle</button>}
                 {tplName && bannerHidden && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); setBanner(false); }}>Afficher le bandeau du modèle</button>}
-                <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void toggleTemplateFlag(root); }}>{tplName ? "Ce projet n'est plus un modèle" : "Ce projet est un modèle…"}</button>
+                {!readOnly && <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void toggleTemplateFlag(root); }}>{tplName ? "Ce projet n'est plus un modèle" : "Ce projet est un modèle…"}</button>}
                 <div className="my-1 border-t border-line" />
                 <button className="w-full rounded px-2 py-1.5 text-left hover:bg-line" onClick={() => { setDirMenu(false); void closeFolder(index); }}>Fermer ce dossier</button>
               </div>
@@ -129,13 +137,19 @@ export function Pane({ index, root }: { index: number; root: string }) {
         </div>
       </header>
 
+      {readOnly && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-acc/10 px-3 py-1.5 text-[12px]" role="status" data-testid="read-only-bar">
+          <span><b>👁 Lecture seule.</b> Sur GitHub, vous pouvez lire ce projet mais pas le modifier. Vous pouvez parcourir les fichiers, compiler et exporter le PDF.</span>
+          <Btn className="ml-auto" title="Crée une copie à vous, sans lien avec le projet d'origine, que vous pouvez modifier" onClick={() => void copyToEdit(root)}>Faire ma copie modifiable…</Btn>
+        </div>
+      )}
       {templateEdit && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-warn/15 px-3 py-1.5 text-[12px]" role="status">
           <span>✏️ Vous modifiez le modèle « <b data-no-i18n>{templateEdit.name}</b> ». Ce que vous enregistrez ici change le modèle (les projets déjà créés avec lui ne bougent pas).</span>
           <Btn kind="primary" title="Enregistre les fichiers puis referme le modèle" onClick={() => void finishTemplateEdit(root)}>Enregistrer</Btn>
         </div>
       )}
-      {tplName && !bannerHidden && (
+      {tplName && !bannerHidden && !readOnly && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-acc/10 px-3 py-1.5 text-[12px]">
           <span>📐 Ce dossier est le modèle « <b data-no-i18n>{tplName}</b> ».</span>
           <Btn title="Remplace le modèle enregistré par l'état actuel de ce dossier" onClick={() => void updateTemplate(root)}>Mettre à jour le modèle</Btn>
@@ -149,7 +163,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-line">
               {(() => {
                 const c = active ? claims?.[active] : undefined;
-                if (!c || isMyClaim(c)) return null;
+                if (!c || isMyClaim(c) || readOnly) return null;
                 return (
                   <div role="alert" data-testid="claim-bar" className="flex flex-wrap items-center gap-2 border-b-2 border-bad bg-bad/15 px-3 py-1.5 text-[12px] font-medium text-bad">
                     <span>{`✋ ${claimWho(c)} travaille sur ce fichier depuis le ${new Date(c.since).toLocaleDateString(currentLang())}. Parlez-lui avant de le modifier : vos changements risquent de se chevaucher.`}</span>
@@ -160,7 +174,7 @@ export function Pane({ index, root }: { index: number; root: string }) {
               })()}
               <Tabs project={project} />
               <div className={cx("relative min-h-0 flex-1 overflow-hidden",)}>
-                {active && isText && <Editor key={root} root={root} path={active} />}
+                {active && isText && <Editor key={readOnly ? root + " (lecture seule)" : root} root={root} path={active} />}
                 {active && !isText && (kind === "image" || kind === "pdf") && <FileViewer root={root} path={active} kind={kind} />}
                 {!active && <div className="grid h-full place-items-center text-dim">Ouvrez un fichier dans la liste de gauche.</div>}
               </div>

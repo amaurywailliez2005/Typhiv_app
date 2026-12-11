@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dirtyPaths } from "../store";
 import {
-  changeReminder, openMention, openPinnedFile, togglePinFolder, exportDoc, goHome, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, pickAndOpenProject, revealFolder, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
+  changeReminder, closePages, copyToEdit, openContacts, openTeams, renameBlocked, openMention, openPinnedFile, togglePinFolder, exportDoc, goHome, exportPdf, formatCurrent, githubLogout, saveSettingsPatch, switchAccount, setPref, openProjectAt, pickAndOpenProject, revealFolder, moveProject, renameProject, requestCompile, saveAll, toggleTheme, openExternal, setView, setCompileMode,
 } from "../actions";
 import { dismissToast, holdToast, releaseToast, useStore, type Panel } from "../store";
 import { api, type GitStatus, type TemplateInfo } from "../api";
@@ -10,7 +10,9 @@ import { MineTemplates, OfficialTemplates, Section } from "./TemplateBrowser";
 import { TeamSections } from "./TeamSection";
 import { PinnedSection } from "./PinnedMenu";
 import { PINNED_FILES_PREF, PINNED_PREF, isPinned, pinnedFileLabel, pinnedFiles, pinnedFolders, pinnedLabels } from "../lib/pinned";
-import { Avatar, Btn, ICONS, Icon, cx } from "./ui";
+import { RailButton } from "./Rail";
+import { Avatar, Btn, cx } from "./ui";
+import { panelAllowed } from "../lib/readonly";
 import { currentLang, t, type UiLang } from "../i18n";
 import { answerInvitation, dismissNotice, fetchNewVersions, pollNotifications } from "../notifications";
 import { translateDiag, translateHint } from "../lib/typst-errors";
@@ -88,32 +90,46 @@ export function ActivityBar() {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
-  const panel = useStore((s) => s.panel);
+  const readOnly = useStore((s) => !!s.readOnly[s.panes[s.focus] ?? s.panes[0] ?? ""]);
+  const wanted = useStore((s) => s.panel);
+  const panel = panelAllowed(wanted, readOnly) ? wanted : "files";
   const open = useStore((s) => s.sidebarOpen);
   const theme = useStore((s) => s.theme);
   const git = useStore((s) => { const r = s.panes[s.focus]; return r ? s.projects[r]?.git : null; });
-  const changes = git ? git.files.length : 0;
+  const changes = git && !readOnly ? git.files.length : 0;
   const local = useStore((s) => s.settings.prefs["localMode"] === true);
   const aiOn = useStore((s) => s.settings.prefs["aiEnabled"] === true);
   const hasProject = useStore((s) => s.panes.length > 0);
   const isHome = useStore((s) => s.home);
+  const teamsOpen = useStore((s) => s.teamsPage.open);
+  const contactsOpen = useStore((s) => s.contactsOpen);
+  const pageOpen = teamsOpen || contactsOpen;
+  const signedIn = useStore((s) => !!s.user);
+  const unread = useStore((s) => s.notices.reduce((k, n) => k + (n.kind === "topic" ? 1 : 0), 0));
+  const names = prefs["barNames"] !== false;
+  const mark = (k: Panel, i: number) => cx(drag?.key === k && "opacity-40", drag && drag.to === i && drag.key !== k && "border-t-2 border-acc", drag && drag.to === order.length && i === order.length - 1 && "border-b-2 border-acc");
   return (
-    <nav className="flex w-12 flex-col items-center gap-1 border-r border-line bg-pane py-2">
-      <button data-tour="home" title="Fermer le projet et revenir à la page de démarrage" aria-label="Accueil" onClick={() => void goHome()}
-        className={cx("grid h-10 w-10 place-items-center rounded", isHome && hasProject ? "bg-raise text-acc" : "text-dim hover:text-fg")}><Icon d={ICONS.home} /></button>
-      {order.filter(([k]) => (k !== "ai" || aiOn) && (hasProject ? !(local && (k === "git" || k === "share")) : k === "snippets")).map(([k, label], i) => (
-        <button key={k} data-tour={k} data-panel-btn={k} title={t(label) + t(" (glisser pour changer l'ordre)")} aria-label={label} onMouseDown={(e) => startDrag(e, k)}
-          onClick={() => { if (suppress.current) return; useStore.setState(open && panel === k && !isHome ? { sidebarOpen: false } : { panel: k, sidebarOpen: true, home: false }); }}
-          className={cx("relative grid h-10 w-10 place-items-center rounded", open && panel === k ? "bg-raise text-acc" : "text-dim hover:text-fg", drag?.key === k && "opacity-40", drag && drag.to === i && drag.key !== k && "border-t-2 border-acc", drag && drag.to === order.length && i === order.length - 1 && "border-b-2 border-acc")}>
-          <Icon d={ICONS[k]} />
-          {k === "git" && changes > 0 && <span className="absolute right-0.5 top-0.5 rounded-full bg-acc px-1 text-[9px] text-[var(--on-acc)]">{changes}</span>}
-        </button>
-      ))}
-      <div className="mt-auto flex flex-col gap-1">
+    <nav className={cx("rail", names && "has-names")}>
+      <RailButton k="home" data-tour="home" title="Fermer le projet et revenir à la page de démarrage" active={hasProject ? isHome : !pageOpen && !open} onClick={() => void goHome()} />
+      {/* Pendant qu'on écrit, la barre ne montre que les outils du projet : équipes et contacts sont sur la page d'accueil. */}
+      {signedIn && !local && (!hasProject || teamsOpen) && (
+        <RailButton k="teams" data-tour="teams" title="Équipes : organigramme, projets, rappels et discussions" active={teamsOpen} badge={unread} onClick={() => (teamsOpen ? closePages() : openTeams())} />
+      )}
+      {!local && (!hasProject || contactsOpen) && (
+        <RailButton k="contacts" data-tour="contacts" title="Mes contacts : donner un surnom à vos collègues" active={contactsOpen} onClick={() => (contactsOpen ? closePages() : openContacts())} />
+      )}
+      <div className="rail-tools">
+        {order.filter(([k]) => (k !== "ai" || aiOn) && panelAllowed(k, readOnly) && (hasProject ? !(local && (k === "git" || k === "share")) : k === "snippets")).map(([k, label], i) => (
+          <RailButton key={k} k={k} data-tour={k} data-panel-btn={k} title={t(k === "git" ? "Versions et synchronisation (Git)" : label) + t(" (glisser pour changer l'ordre)")} onMouseDown={(e) => startDrag(e, k)}
+            active={open && panel === k && !pageOpen} badge={k === "git" ? changes : 0} className={mark(k, i)}
+            onClick={() => { if (suppress.current) return; closePages(); useStore.setState(open && panel === k && !isHome && !pageOpen ? { sidebarOpen: false } : { panel: k, sidebarOpen: true, home: false }); }} />
+        ))}
+      </div>
+      <div className="rail-end">
         <NoticeBell />
-        <button title="Thème clair/sombre" onClick={toggleTheme} className="grid h-10 w-10 place-items-center rounded text-dim hover:text-fg">{theme === "dark" ? "☾" : "☀"}</button>
-        <button data-tour="settings" title="Réglages" aria-label="Réglages" onClick={() => useStore.setState({ modal: { type: "settings" } })} className="grid h-10 w-10 place-items-center rounded text-dim hover:text-fg"><Icon d={ICONS.settings} /></button>
-        <button title="Aide : comment ça marche (F1)" aria-label="Aide" onClick={() => useStore.setState({ modal: { type: "help" } })} className="grid h-10 w-10 place-items-center rounded text-[17px] font-semibold text-dim hover:text-fg">?</button>
+        <RailButton k="theme" small title="Thème clair/sombre" onClick={toggleTheme} icon={<span aria-hidden className="text-[16px] leading-none">{theme === "dark" ? "☾" : "☀"}</span>} />
+        <RailButton k="settings" small data-tour="settings" title="Réglages" onClick={() => useStore.setState({ modal: { type: "settings" } })} />
+        <RailButton k="help" small title="Aide : comment ça marche (F1)" onClick={() => useStore.setState({ modal: { type: "help" } })} icon={<span aria-hidden className="text-[16px] font-semibold leading-none">?</span>} />
       </div>
     </nav>
   );
@@ -123,12 +139,7 @@ export { SpellMenu } from "./SpellMenu";
 
 function NoticeBell() {
   const n = useStore((s) => s.notices.length);
-  return (
-    <button data-tour="bell" title="Notifications" aria-label="Notifications" onClick={() => useStore.setState((s) => ({ noticesOpen: !s.noticesOpen }))} className="relative grid h-10 w-10 place-items-center rounded text-dim hover:text-fg">
-      <Icon d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0" />
-      {n > 0 && <span className="absolute right-0.5 top-0.5 rounded-full bg-acc px-1 text-[9px] text-[var(--on-acc)]">{n}</span>}
-    </button>
-  );
+  return <RailButton k="bell" small data-tour="bell" title="Notifications" badge={n} onClick={() => useStore.setState((s) => ({ noticesOpen: !s.noticesOpen }))} />;
 }
 
 /** Bouton « Actualiser » : va chercher maintenant les invitations et les nouvelles versions des autres. */
@@ -161,7 +172,7 @@ export function NoticesPanel() {
             ) : n.kind === "reminder" ? (
               <>
                 <Btn kind="primary" onClick={() => { const { org, reminderId } = n; if (org && reminderId) void changeReminder(org, n.sub ?? null, { kind: "set_done", id: reminderId, done: true }).then((ok) => ok && dismissNotice(n.id)); }}>✓ C'est fait</Btn>
-                <Btn onClick={() => { useStore.setState({ noticesOpen: false }); void goHome(); }}>Voir les rappels</Btn>
+                <Btn onClick={() => { openTeams(n.org, n.sub ?? null); }}>Voir les rappels</Btn>
               </>
             ) : n.kind === "mention" ? (
               <Btn kind="primary" onClick={() => { const { root } = n; if (!root) return; useStore.setState({ noticesOpen: false }); dismissNotice(n.id); void openMention(root, n.path, n.line); }}>Voir</Btn>
@@ -185,7 +196,8 @@ const SIGNAL_COLOR = { ok: "text-ok", send: "text-warn", receive: "text-bad", no
 
 /** Logo de Git en bas à droite : vert = à jour, orange = à enregistrer ou à envoyer, rouge = à recevoir. Un clic ouvre le panneau Git et revérifie. */
 function GitBadge({ git, className }: { git: GitStatus; className?: string }) {
-  const sig = gitSignal(git);
+  const readOnly = useStore((s) => !!s.readOnly[s.panes[s.focus] ?? s.panes[0] ?? ""]);
+  const sig = gitSignal(git, readOnly);
   const [busy, setBusy] = useState(false);
   return (
     <button className={cx("flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-raise", SIGNAL_COLOR[sig.level], className)} data-testid="git-signal" data-level={sig.level}
@@ -315,6 +327,8 @@ function GithubCard() {
 
 export function Welcome() {
   const recent = useStore((s) => s.settings.recent_projects);
+  const teams = useStore((s) => s.teams);
+  const readOnly = useStore((s) => s.readOnly);
   const pinnedRaw = useStore((s) => s.settings.prefs[PINNED_PREF]);
   const pinned = pinnedFolders({ [PINNED_PREF]: pinnedRaw });
   const [tpls, setTpls] = useState<TemplateInfo[]>([]);
@@ -352,6 +366,8 @@ export function Welcome() {
               {isPinned(pinned, r)
                 ? <button title="Désépingler (le dossier reste dans les récents)" aria-label="Désépingler" className="px-2 text-acc" onClick={() => void togglePinFolder(r)}>📌</button>
                 : <button title="Épingler : ce dossier sera dans « Épinglés », juste au-dessus" aria-label="Épingler" className="px-2 text-dim opacity-0 grayscale hover:text-fg hover:grayscale-0 group-hover:opacity-100 focus:opacity-100" onClick={() => void togglePinFolder(r)}>📌</button>}
+              {!renameBlocked({ teams, readOnly }, r) && <button title="Renommer ce projet (sur l'ordinateur, et sur GitHub si vous le voulez)" aria-label="Renommer le projet" className="px-2 text-dim opacity-0 hover:text-fg group-hover:opacity-100 focus:opacity-100" onClick={() => void renameProject(r)}>✏️</button>}
+              <button title="Déplacer le dossier ailleurs sur l'ordinateur" aria-label="Déplacer le dossier" className="px-2 text-dim opacity-0 hover:text-fg group-hover:opacity-100 focus:opacity-100" onClick={() => void moveProject(r)}>📦</button>
               <button title="Montre ce dossier dans l'Explorateur de fichiers" aria-label="Ouvrir l'emplacement" className="px-2 text-dim opacity-0 hover:text-fg group-hover:opacity-100 focus:opacity-100" onClick={() => void revealFolder(r)}>📂</button>
               <button title="Retirer de la liste (le dossier n'est pas supprimé)" aria-label="Retirer de la liste" className="px-2 text-dim opacity-0 hover:text-bad group-hover:opacity-100 focus:opacity-100" onClick={() => void saveSettingsPatch({ recent_projects: recent.filter((x) => x !== r) })}>✕</button>
             </div>
@@ -378,6 +394,8 @@ export function CommandPalette() {
   const snippets = useStore((s) => s.snippets);
   const pinnedRaw = useStore((s) => s.settings.prefs[PINNED_PREF]);
   const pinnedFilesRaw = useStore((s) => s.settings.prefs[PINNED_FILES_PREF]);
+  const signedIn = useStore((s) => !!s.user);
+  const readOnly = useStore((s) => !!(root && s.readOnly[root]));
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   useEffect(() => { if (open) { setQ(""); setSel(0); } }, [open]);
@@ -388,6 +406,8 @@ export function CommandPalette() {
       { label: "Cloner depuis GitHub…", run: () => useStore.setState({ modal: { type: "clone" } }) },
       { label: "Mes modèles (renommer, modifier, dupliquer)…", run: () => useStore.setState({ modal: { type: "my-templates" } }) },
       { label: "Gérer Git et GitHub (nettoyer, débrancher, supprimer)…", run: () => useStore.setState({ modal: { type: "git-manage" } }) },
+      ...(signedIn && !root ? [{ label: "Équipes (organigramme, projets, rappels, discussions)", run: () => openTeams() }] : []),
+      ...(!root ? [{ label: "Mes contacts", run: openContacts }] : []),
       { label: "Basculer le thème", run: toggleTheme },
       { label: "Se connecter à GitHub", run: () => useStore.setState({ modal: { type: "login" } }) },
       { label: "Réglages", run: () => useStore.setState({ modal: { type: "settings" } }) },
@@ -399,18 +419,20 @@ export function CommandPalette() {
       list.push({ label: t("Ouvrir le fichier épinglé : {name} ({project})", { name, project }), run: () => void openPinnedFile(f) });
     }
     if (root) list.push({ label: isPinned(pins, root) ? t("Désépingler ce dossier") : t("Épingler ce dossier"), run: () => void togglePinFolder(root) });
-    for (const [k, l] of PANELS) if (k !== "ai" || useStore.getState().settings.prefs["aiEnabled"] === true) list.push({ label: `Afficher : ${l}`, run: () => useStore.setState({ panel: k, sidebarOpen: true }) });
+    for (const [k, l] of PANELS) if (panelAllowed(k, readOnly)) if (k !== "ai" || useStore.getState().settings.prefs["aiEnabled"] === true) list.push({ label: `Afficher : ${l}`, run: () => useStore.setState({ panel: k, sidebarOpen: true }) });
     if (root && p) {
       list.push(
         { label: "Mode présentation (plein écran)", hint: "F5", run: () => useStore.setState({ presenting: true }) },
-        { label: "Mettre le code en forme", hint: "Ctrl+Alt+L", run: () => void formatCurrent() },
+        ...(readOnly ? [{ label: "Faire ma copie modifiable…", run: () => void copyToEdit(root) }] : [
+          { label: "Mettre le code en forme", hint: "Ctrl+Alt+L", run: () => void formatCurrent() },
+          { label: "Outils du projet (zip, polices, vérifier les fichiers…)", run: () => useStore.setState({ modal: { type: "tools", root } }) },
+        ]),
         { label: "Ouverture rapide : fichier, titre, étiquette", hint: "Ctrl+P", run: () => useStore.setState({ quickOpen: true }) },
         { label: "Réinitialiser l'ordre des panneaux", run: () => void setPref("panelOrder", null) },
         { label: "Exporter en PDF…", run: () => void exportPdf(root, "ask") },
         { label: "Exporter en PDF/A (archivage)…", run: () => void exportDoc(root, "pdfa", "ask") },
         { label: "Prêt à rendre ? (vérifier avant d'envoyer)", run: () => useStore.setState({ modal: { type: "ready", root } }) },
         { label: "Enregistrer le projet comme modèle…", run: () => useStore.setState({ modal: { type: "save-template", root } }) },
-        { label: "Outils du projet (zip, polices, vérifier les fichiers…)", run: () => useStore.setState({ modal: { type: "tools", root } }) },
         { label: "Exporter en images PNG…", run: () => void exportDoc(root, "png", "ask") },
         { label: "Exporter en images SVG…", run: () => void exportDoc(root, "svg", "ask") },
         { label: "Compiler maintenant", hint: "", run: () => requestCompile(root, true) },
@@ -423,7 +445,7 @@ export function CommandPalette() {
       );
     }
     return list;
-  }, [root, p, pinnedRaw, pinnedFilesRaw]);
+  }, [root, p, pinnedRaw, pinnedFilesRaw, signedIn, readOnly]);
   void snippets;
   if (!open) return null;
   const shown = cmds.filter((c) => c.label.toLowerCase().includes(q.toLowerCase()));

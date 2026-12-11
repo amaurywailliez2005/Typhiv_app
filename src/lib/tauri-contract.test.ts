@@ -204,7 +204,7 @@ function tsFields(name: string): string[] {
  * un vrai bug (valeur toujours `undefined`) : il n'y a aucune exception possible dans ce sens.
  */
 const UNUSED_BY_UI: Record<string, string[]> = {
-  Repo: ["default_branch", "owner", "permissions", "pushed_at"],
+  Repo: ["archived", "default_branch", "owner", "permissions", "pushed_at"],
 };
 
 function expectSameFields(ts: string, rustList: string[]) {
@@ -240,6 +240,9 @@ const PAIRS: [string, string, string][] = [
   ["GrammarMatch", "grammar.rs", "GrammarMatch"],
   ["PackageFetch", "world.rs", "PackageFetch"],
   ["Repo", "github.rs", "Repo"],
+  ["People", "team.rs", "People"],
+  ["OrgDone", "org_admin.rs", "OrgDone"],
+  ["PendingMember", "org_admin.rs", "PendingMember"],
   ["Collaborator", "github.rs", "Collaborator"],
   ["DeviceCode", "github.rs", "DeviceCode"],
   ["ReceivedInvitation", "github.rs", "ReceivedInvitation"],
@@ -272,6 +275,7 @@ describe("structures échangées : mêmes champs des deux côtés", () => {
     ["AccountsOut", "AccountsOut"],
     ["Published", "Published"],
     ["RepoInfo", "RepoInfo"],
+    ["Relocated", "RelocateOut"],
     ["LoginEvent", "LoginEvent"],
     ["TeamsOut", "TeamsOut"],
     ["ReplyOut", "ReplyOut"],

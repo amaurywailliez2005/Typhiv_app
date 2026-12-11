@@ -5,9 +5,11 @@ import { api, type CommentItem } from "../api";
 import { checkMentions, openMention, setMentionNames } from "../actions";
 import { translate } from "../i18n";
 import { getProject, useStore } from "../store";
+import { buildDirectory } from "./directory";
 import { installFakeApi, sleep } from "./fake-api";
 import { MAX_SEEN_MENTIONS, MENTION_NAMES_PREF, isForMe, mentionKey, mentionsIn, myNames, newMentions, parseNames, rememberSeen } from "./mentions";
 
+const dir = (names: string[]) => buildDirectory({ contacts: [], me: { accounts: [], nicknames: names }, logins: [], authors: [] });
 const item = (raw: string, author: string | null, message: string, extra: Partial<CommentItem> = {}): CommentItem => ({
   file: "chap/intro.typ", line: 3, start: 10, end: 10 + raw.length, raw, author, message, block: false, ...extra,
 });
@@ -33,12 +35,12 @@ describe("qui est visé par un commentaire", () => {
     expect(parseNames(", ; @ ! ")).toEqual([]);
   });
   it("le commentaire vous vise-t-il ?", () => {
-    const names = ["momo"];
+    const names = dir(["momo"]);
     expect(isForMe(item("// @momo : relis", "momo", "relis"), names)).toBe(true);
     expect(isForMe(item("// @MOMO relis", "MOMO", "relis"), names)).toBe(true);
     expect(isForMe(item("// @momotte : relis", "momotte", "relis"), names)).toBe(false);
     expect(isForMe(item("// @marie : relis", "marie", "relis"), names)).toBe(false);
-    expect(isForMe(item("// @momo : relis", "momo", "relis"), [])).toBe(false);
+    expect(isForMe(item("// @momo : relis", "momo", "relis"), dir([]))).toBe(false);
   });
 });
 
@@ -47,14 +49,14 @@ describe("annoncer une seule fois", () => {
   it("un commentaire annoncé ne l'est plus, même s'il change de ligne ; modifié : nouvelle annonce", () => {
     const a = item("// @momo : relis", "momo", "relis");
     const seen = new Set([mentionKey(root, a)]);
-    expect(newMentions(root, [{ ...a, line: 40, start: 900 }], ["momo"], seen)).toEqual([]);
-    expect(newMentions("c:\\projets\\THESE", [a], ["momo"], seen)).toEqual([]); // même projet écrit autrement (Windows)
-    expect(newMentions(root, [{ ...a, raw: "// @momo : relis vite" }], ["momo"], seen)).toHaveLength(1);
-    expect(newMentions(root, [{ ...a, file: "autre.typ" }], ["momo"], seen)).toHaveLength(1);
+    expect(newMentions(root, [{ ...a, line: 40, start: 900 }], dir(["momo"]), seen)).toEqual([]);
+    expect(newMentions("c:\\projets\\THESE", [a], dir(["momo"]), seen)).toEqual([]); // même projet écrit autrement (Windows)
+    expect(newMentions(root, [{ ...a, raw: "// @momo : relis vite" }], dir(["momo"]), seen)).toHaveLength(1);
+    expect(newMentions(root, [{ ...a, file: "autre.typ" }], dir(["momo"]), seen)).toHaveLength(1);
   });
   it("deux fois le même commentaire dans un fichier : une seule annonce", () => {
     const a = item("// @momo : relis", "momo", "relis");
-    expect(newMentions(root, [a, { ...a, line: 9 }], ["momo"], new Set())).toHaveLength(1);
+    expect(newMentions(root, [a, { ...a, line: 9 }], dir(["momo"]), new Set())).toHaveLength(1);
   });
   it("la liste « déjà annoncé » ne grossit pas sans fin et garde les plus récents", () => {
     const old = Array.from({ length: MAX_SEEN_MENTIONS }, (_, i) => `k${i}`);

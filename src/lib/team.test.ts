@@ -7,7 +7,7 @@ import type { Notice } from "../store";
 const rem = (id: string, due: string | null, done = false, extra: Partial<Reminder> = {}): Reminder => ({
   id, text: id, due, project: null, author: "alice", created: "2026-12-01T08:00:00Z", done_by: done ? "bob" : null, done_at: done ? "2026-12-02T08:00:00Z" : null, ...extra,
 });
-const team = (login: string, reminders: Reminder[]): Team => ({ login, avatar_url: "", repos: [], reminders, reminders_error: null, topics: [], topics_error: null, subteams: [], everyone_sees_all: null });
+const team = (login: string, reminders: Reminder[]): Team => ({ login, avatar_url: "", repos: [], reminders, reminders_error: null, topics: [], topics_error: null, subteams: [], all_subteams: true, owner: false, everyone_sees_all: null });
 
 describe("dates des rappels", () => {
   it("la date du jour suit l'horloge de l'ordinateur, pas l'heure UTC", () => {

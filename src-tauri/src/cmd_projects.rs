@@ -48,7 +48,13 @@ pub(crate) fn template_repos(store: &Store) -> Vec<String> {
 pub async fn template_list(state: S<'_>) -> Result<Vec<typhive_core::templates::TemplateInfo>> {
     let dir = state.store.dir().to_path_buf();
     let repos = template_repos(&state.store);
-    blocking(move || Ok(typhive_core::templates::list(&dir, &repos))).await
+    let st = state.inner().clone();
+    blocking(move || {
+        let mut v = crate::cmd_team::known_templates(&st.store); // ceux des équipes d'abord
+        v.extend(typhive_core::templates::list(&dir, &repos));
+        Ok(v)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -233,6 +239,86 @@ pub async fn rename_entry(root_path: String, old: String, new: String) -> Result
 #[tauri::command]
 pub async fn project_duplicate(root_path: String, parent: String, name: String, with_git: bool) -> Result<String> {
     blocking(move || project::duplicate(&root(&root_path), Path::new(&parent), &name, with_git).map(|p| p.to_string_lossy().into_owned())).await
+}
+
+#[derive(Serialize)]
+pub(crate) struct RelocateOut {
+    path: String,
+    /// L'ancien dossier n'a pas pu être entièrement supprimé (déplacement vers un autre disque).
+    left_behind: bool,
+    /// Nouveau nom sur GitHub, s'il a changé.
+    repo: Option<String>,
+}
+
+/// Le compte administrateur du projet et son nom sur GitHub ; `None` : le dossier n'est pas relié à GitHub, il est donc
+/// à la personne. Une erreur explique pourquoi le renommage est refusé.
+async fn rename_right(state: &AppState, root_path: &str) -> Result<Option<(String, String)>> {
+    let dir = root(root_path);
+    let url = blocking(move || Ok(Git::new(dir).remote_url())).await?;
+    let Some((owner, name)) = url.as_deref().and_then(typhive_core::git::parse_github_slug) else { return Ok(None) };
+    let accounts = crate::cmd_github::all_accounts(state, None, &owner).await;
+    let known: Vec<String> = state.store.accounts().accounts.iter().map(|a| a.login.clone()).collect();
+    typhive_core::github::rename_account(&known, accounts, &owner, &name).await.map(Some)
+}
+
+/// A-t-on le droit de renommer ce projet ? Renvoie son nom sur GitHub (« propriétaire/nom »), ou `None` s'il n'y est pas.
+#[tauri::command]
+pub async fn project_rename_right(state: S<'_>, root_path: String) -> Result<Option<String>> {
+    Ok(rename_right(&state, &root_path).await?.map(|(_, full)| full))
+}
+
+/// Renomme (`name`) ou déplace (`parent`) le dossier d'un projet et, si `repo_name` est donné, le renomme aussi sur
+/// GitHub. Renommer est réservé à l'administrateur du projet ; déplacer sa copie est toujours permis.
+/// Si GitHub refuse, le dossier reprend son ancien nom : jamais un changement à moitié fait.
+#[tauri::command]
+pub async fn project_relocate(state: S<'_>, root_path: String, parent: Option<String>, name: Option<String>, repo_name: Option<String>) -> Result<RelocateOut> {
+    let from = root(&root_path);
+    let (old_parent, old_name) = match (from.parent(), from.file_name()) {
+        (Some(p), Some(n)) => (p.to_path_buf(), n.to_string_lossy().into_owned()),
+        _ => return Err(Error::msg("Ce dossier ne peut pas être renommé.")),
+    };
+    let right = if name.is_some() || repo_name.is_some() { rename_right(&state, &root_path).await? } else { None };
+    let gh = match (&repo_name, right) {
+        (Some(_), Some((login, full))) => {
+            let token = fresh_token(&state, &login, None).await?.ok_or_else(|| Error::msg("Non connecté à GitHub."))?;
+            let (owner, repo) = full.split_once('/').ok_or_else(|| Error::msg("Nom de dépôt invalide."))?;
+            Some((GitHub::new(token), owner.to_string(), repo.to_string()))
+        }
+        (Some(_), None) => return Err(Error::GitHub("Ce dossier n'est pas relié à un dépôt GitHub.".into())),
+        _ => None,
+    };
+    let (a, to) = (from.clone(), parent.map(PathBuf::from).unwrap_or_else(|| old_parent.clone()));
+    let moved = {
+        let name = name.unwrap_or_else(|| old_name.clone());
+        blocking(move || project::relocate(&a, &to, &name)).await?
+    };
+    let mut repo = None;
+    if let (Some((gh, owner, old)), Some(new)) = (gh, &repo_name) {
+        let renamed = match gh.rename_repo(&owner, &old, new).await {
+            Ok(Some(r)) => Ok(r),
+            Ok(None) => Err(Error::msg("Ce projet est introuvable sur GitHub.")),
+            Err(e) => Err(e),
+        };
+        match renamed {
+            Ok(r) => {
+                let (dir, url) = (moved.path.clone(), r.clone_url.clone());
+                // Sans gravité si cela échoue : GitHub redirige l'ancienne adresse, et elle est corrigée à l'ouverture.
+                let _ = blocking(move || Git::new(dir).set_remote(&url)).await;
+                repo = Some(r.full_name);
+            }
+            Err(e) => {
+                let (now, back) = (moved.path.clone(), old_parent.clone());
+                return Err(match blocking(move || project::relocate(&now, &back, &old_name)).await {
+                    Ok(_) => Error::msg(format!("Rien n'a changé. {e}")),
+                    Err(_) => Error::msg(format!("Le dossier est renommé sur l'ordinateur ({}), mais pas sur GitHub. {e}", moved.path.display())),
+                });
+            }
+        }
+    }
+    let path = moved.path.to_string_lossy().into_owned();
+    // Les réglages liés au dossier (récents, épinglés…) suivent côté interface : voir src/lib/relocate.ts.
+    typhive_core::backup::follow(state.store.dir(), &from, &moved.path);
+    Ok(RelocateOut { path, left_behind: moved.left_behind, repo })
 }
 
 #[tauri::command]

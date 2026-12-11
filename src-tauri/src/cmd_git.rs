@@ -99,11 +99,6 @@ pub async fn git_changed_between(root_path: String, a: String, b: String) -> Res
 }
 
 #[tauri::command]
-pub async fn git_file_activity(root_path: String, limit: usize) -> Result<Vec<typhive_core::git::Activity>> {
-    blocking(move || Git::new(root(&root_path)).file_activity(limit)).await
-}
-
-#[tauri::command]
 pub async fn git_file_at(root_path: String, commit: String, path: String) -> Result<String> {
     blocking(move || Git::new(root(&root_path)).file_at(&commit, &path)).await
 }

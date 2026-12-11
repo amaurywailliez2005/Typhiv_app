@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { guard, openExternal, revealFolder, openProjectAt, refreshGit, rememberAccount, saveSettingsPatch } from "../actions";
+import { guard, moveProject, openExternal, renameBlocked, renameProject, revealFolder, openProjectAt, refreshGit, rememberAccount, saveSettingsPatch } from "../actions";
 import { api, errMsg, type Repo } from "../api";
 import { toast, useStore } from "../store";
 import { Armed, Btn, cx } from "./ui";
@@ -12,6 +12,8 @@ interface Local { root: string; size: number | null; busy: boolean; untracked: s
 
 function LocalTab() {
   const recent = useStore((s) => s.settings.recent_projects);
+  const teams = useStore((s) => s.teams);
+  const readOnly = useStore((s) => s.readOnly);
   const open = useStore((s) => s.projects);
   const [rows, setRows] = useState<Record<string, Local>>({});
   const set = (root: string, patch: Partial<Local>) => setRows((r) => ({ ...r, [root]: { ...(r[root] ?? { root, size: null, busy: false, untracked: null }), ...patch } }));
@@ -43,6 +45,8 @@ function LocalTab() {
             <div className="mt-2 flex flex-wrap gap-1.5">
               <Btn onClick={() => { close(); void openProjectAt(root); }}>Ouvrir</Btn>
               <Btn kind="ghost" title="Montre ce dossier dans l'Explorateur de fichiers" onClick={() => void revealFolder(root)}>Ouvrir l'emplacement</Btn>
+              {!renameBlocked({ teams, readOnly }, root) && <Btn kind="ghost" title="Change le nom du dossier sur l'ordinateur et, si vous le voulez, du projet sur GitHub" onClick={() => void renameProject(root)}>Renommer…</Btn>}
+              <Btn kind="ghost" title="Le range ailleurs sur l'ordinateur ; rien ne change sur GitHub" onClick={() => void moveProject(root)}>Déplacer…</Btn>
               {isRepo && (
                 <>
                   <Btn disabled={r.busy} title="Compacte l'historique et efface les restes inutiles. Vos fichiers et versions ne changent pas." onClick={() => void run(root, async () => { const [a, b] = await api.gitMaintenance(root); toast("success", a > b ? `Nettoyé : ${fmtSize(a - b)} gagnés` : "Déjà propre"); })}>Nettoyer l'historique</Btn>
@@ -90,7 +94,7 @@ function RemoteTab({ pendingDelete }: { pendingDelete?: string }) {
     if (r) { reopened.current = true; setDel({ repo: r, typed: "" }); }
   }, [pendingDelete, repos]);
   const askDelete = (r: Repo) => canDelete === false
-    ? useStore.setState({ modal: { type: "login", deleteAccess: true, thenDelete: r.full_name } })
+    ? useStore.setState({ modal: { type: "login", extra: "delete_repo", thenDelete: r.full_name } })
     : setDel({ repo: r, typed: "" });
   const list = useMemo(() => (repos ?? []).filter((r) => r.full_name.toLowerCase().includes(q.toLowerCase())), [repos, q]);
 
@@ -101,7 +105,7 @@ function RemoteTab({ pendingDelete }: { pendingDelete?: string }) {
       <div className="flex gap-1.5">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer vos dépôts…" className="min-w-0 flex-1 px-2 py-1.5" />
         <Btn onClick={load}>Actualiser</Btn>
-        {canDelete === false && <Btn title="GitHub demande un droit supplémentaire pour supprimer un dépôt : une nouvelle connexion est nécessaire (une seule fois)" onClick={() => useStore.setState({ modal: { type: "login", deleteAccess: true } })}>Autoriser la suppression</Btn>}
+        {canDelete === false && <Btn title="GitHub demande un droit supplémentaire pour supprimer un dépôt : une nouvelle connexion est nécessaire (une seule fois)" onClick={() => useStore.setState({ modal: { type: "login", extra: "delete_repo" } })}>Autoriser la suppression</Btn>}
       </div>
       <div className="max-h-[46vh] overflow-auto">
         {repos === null && <div className="text-dim">Chargement…</div>}

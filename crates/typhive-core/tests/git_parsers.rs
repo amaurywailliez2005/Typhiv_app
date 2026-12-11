@@ -210,32 +210,6 @@ fn name_status_pairs_and_odd_endings() {
 }
 
 #[test]
-fn file_activity_matches_the_real_git() {
-    let (d, g) = repo();
-    write(d.path(), "un fichier.typ", "1");
-    write(d.path(), "images/é.png", "x");
-    g.stage_all().unwrap();
-    g.commit("un", "").unwrap();
-    std::fs::remove_file(d.path().join("images/é.png")).unwrap();
-    write(d.path(), "un fichier.typ", "2");
-    g.stage_all().unwrap();
-    g.commit("deux", "").unwrap();
-    let raw = git_raw(d.path(), &["-c", "core.quotepath=false", "log", "-n", "10", "--no-renames", "--name-status", "-z", "--format=%x01%an%x1f%aI%x1f%ae"]);
-    let mut got: Vec<(String, String, String)> =
-        parse_file_activity(&raw).into_iter().map(|a| (a.status, a.path, a.author)).collect();
-    got.sort();
-    assert_eq!(
-        got,
-        vec![
-            ("A".into(), "images/é.png".into(), "Camille Dupré".into()),
-            ("A".into(), "un fichier.typ".into(), "Camille Dupré".into()),
-            ("D".into(), "images/é.png".into(), "Camille Dupré".into()),
-            ("M".into(), "un fichier.typ".into(), "Camille Dupré".into()),
-        ]
-    );
-}
-
-#[test]
 fn every_parser_survives_any_truncated_or_garbled_output() {
     // Une sortie de Git coupée (programme interrompu, disque plein) ou abîmée ne doit jamais faire planter l'application.
     let samples = [
@@ -248,7 +222,7 @@ fn every_parser_survives_any_truncated_or_garbled_output() {
         let chars: Vec<char> = s.chars().collect();
         for cut in 0..=chars.len() {
             let t: String = chars[..cut].iter().collect();
-            let _ = (parse_status(&t), parse_log(&t, |_| false), parse_name_status(&t), parse_file_activity(&t));
+            let _ = (parse_status(&t), parse_log(&t, |_| false), parse_name_status(&t));
         }
         for _ in 0..300 {
             let mut t = chars.clone();
@@ -257,7 +231,7 @@ fn every_parser_survives_any_truncated_or_garbled_output() {
                 t[i] = *rng.pick(&['\0', '\x1e', '\x1f', '\n', ' ', 'é', '#']);
             }
             let t: String = t.into_iter().collect();
-            let _ = (parse_status(&t), parse_log(&t, |_| true), parse_name_status(&t), parse_file_activity(&t));
+            let _ = (parse_status(&t), parse_log(&t, |_| true), parse_name_status(&t));
         }
     }
 }

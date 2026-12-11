@@ -10,7 +10,7 @@ export const TOPICS: Topic[] = [
   { id: "start", title: "Premiers pas", body: [
     "Typhive est un éditeur Typst qui fonctionne sur votre ordinateur, même sans Internet. Vous écrivez à gauche, le document s'affiche à droite et se met à jour tout seul.",
     { steps: ["Cliquez sur « Nouveau projet » (ou ouvrez un dossier qui contient déjà un fichier .typ).", "Écrivez dans l'éditeur. Les erreurs sont soulignées, avec une explication en français.", "Exportez en PDF, PNG ou SVG depuis la barre du haut."] },
-    "La barre d'icônes à gauche ouvre les panneaux : Fichiers, Recherche, Git, Snippets, Symboles, Bibliographie, Commentaires, Orthographe, Plan, Mise en forme et Partage. Glissez une icône pour changer l'ordre. En bas : notifications, thème clair/sombre, Réglages et cette aide.",
+    "La barre de gauche ouvre les panneaux, chacun avec sa couleur et son nom : Fichiers, Recherche, Versions (Git), Snippets, Symboles, Biblio (bibliographie), Commentaires, Orthographe, Plan, Format (mise en forme) et Partage. Glissez une icône pour changer l'ordre ; les noms se cachent dans les Réglages. En bas : notifications, thème clair/sombre, Réglages et cette aide.",
   ] },
   { id: "write", title: "Écrire", body: [
     "L'éditeur colore le code, complète pendant que vous tapez et souligne les erreurs de Typst en les expliquant en français.",
@@ -42,11 +42,21 @@ export const TOPICS: Topic[] = [
       "Conflit = deux personnes ont modifié la même ligne. Typhive montre les deux versions et vous choisissez.",
     ] },
     "Se connecter : « Se connecter à GitHub » affiche un code à coller sur github.com/login/device. Votre mot de passe n'est jamais vu par Typhive ; l'accès est gardé dans le trousseau du système. Plusieurs comptes sont possibles : changez de compte dans le panneau Partage, et Typhive retient celui à utiliser pour chaque projet.",
+    "Plusieurs comptes GitHub : à l'ouverture d'un projet, Typhive passe tout seul sur celui de vos comptes qui peut le modifier.",
+    "Renommer ou déplacer un projet : menu « Dossier ▾ », ou au survol d'un projet sur la page d'accueil. « Renommer partout » change à la fois le dossier de l'ordinateur et le projet sur GitHub ; les copies de vos collègues suivent toutes seules. Un projet qui est sur GitHub ne peut être renommé que par son administrateur ; chacun peut déplacer sa copie.",
+    "Commentaires : écrivez « // @ » pour choisir une personne. Seules les personnes connues comptent : vos contacts (« Mes contacts », dans la barre de gauche de la page d'accueil), les membres de vos équipes et les auteurs du projet. Tout autre « @mot » reste un simple commentaire.",
     "Partager : panneau Partage → « Publier sur GitHub », puis invitez vos collaborateurs par leur nom GitHub. Ils reçoivent une invitation (la cloche). Cliquez sur ✋ à côté d'un fichier pour dire « je travaille dessus ».",
     "Versions automatiques : Réglages → Général, Typhive prend lui-même une photo toutes les X minutes. Elles restent sur votre ordinateur tant que vous ne cliquez pas sur « Envoyer ».",
     "Gérer Git et GitHub (page de démarrage ou menu Dossier) : voir la taille des historiques, les alléger, nettoyer les fichiers non suivis, débrancher un projet de GitHub, ou supprimer un dépôt en ligne (le vôtre uniquement, après autorisation). Débrancher ne supprime rien : les fichiers et les versions restent sur votre ordinateur.",
     "Mode local : Réglages → Général, masque Git et le partage si vous travaillez seul. Les sauvegardes automatiques les remplacent.",
     "Le Client ID est l'identifiant public de l'application chez GitHub (ce n'est pas un mot de passe). S'il n'est pas inclus dans votre version, collez-le dans Réglages → Général.",
+  ] },
+  { id: "teams", title: "Équipes et lecture seule", body: [
+    "Page « Équipes » (icône en organigramme à gauche de la page d'accueil, cachée pendant que vous écrivez) : une équipe est une « organisation » GitHub, avec ses sous-équipes dessous. Vous voyez le nom de toutes les sous-équipes que GitHub montre ; un cadenas signale celles où vous ne pouvez pas entrer.",
+    "Plusieurs organisations : chacune a sa carte en haut de la page, avec ses propres sous-équipes, projets, rappels et discussions. Rien n'est mélangé entre elles.",
+    "Modèles d'équipe : chaque équipe et chaque sous-équipe a ses modèles, sur la page « Équipes ». Tout membre peut les utiliser et en ajouter (un de ses modèles, ou un projet) ; seuls la personne qui l'a ajouté et les administrateurs peuvent changer ou supprimer un modèle. Hors ligne, les modèles déjà vus restent utilisables.",
+    "Administrateur d'une équipe : sur la page « Équipes », invitez ou retirez des membres, créez, renommez, déplacez ou supprimez des sous-équipes, et confiez-leur des projets. GitHub demande votre accord une seule fois, au premier changement.",
+    "Projet en lecture seule : si GitHub ne vous laisse que lire un projet, Typhive l'ouvre sans les outils de modification. Vous pouvez parcourir les fichiers, compiler, exporter le PDF, voir l'historique et récupérer la dernière version. « Faire ma copie modifiable » crée une copie à vous, séparée de l'original.",
   ] },
   { id: "spell", title: "Orthographe et grammaire", body: [
     "L'orthographe est vérifiée pendant que vous écrivez, hors ligne : les dictionnaires français, anglais et allemand sont inclus. Les mots fautifs sont soulignés ; clic droit pour corriger, ignorer ou ajouter au dictionnaire. Seul le texte est vérifié, pas le code.",

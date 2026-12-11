@@ -1,98 +1,88 @@
-// Page d'accueil : une section par équipe (organisation GitHub). Dans chaque équipe, des « espaces » : toute l'équipe,
-// puis chaque sous-équipe dont on fait partie, avec leurs rappels, leurs discussions et leurs projets.
+// Équipes : le résumé de la page d'accueil (une carte par organisation, le reste est dans TeamsPage.tsx), et les blocs
+// « projets », « rappels », « discussions » d'une équipe ou d'une sous-équipe, utilisés par la page « Équipes ».
 import { useEffect, useMemo, useState } from "react";
 import type { Team, TeamRepo } from "../api";
-import { cancelOutbox, changeReminder, loadTeams, openExternal, openTeamProject, retryOutbox, sendOutbox, startTopic } from "../actions";
+import { cancelOutbox, changeReminder, loadTeams, moveProject, openExternal, openTeamProject, openTeams, renameTeamProject, retryOutbox, takeProject, sendOutbox, startTopic } from "../actions";
 import { currentLang, t } from "../i18n";
-import { isUnread, teamSpaces, unreadCount, type Space, type SpaceView } from "../lib/discussions";
+import { allSpaces, isUnread, unreadCount, type Seen, type Space, type SpaceView } from "../lib/discussions";
 import { applyReminders, applyTopics, pendingTopics, type ShownReminder, type ShownTopic } from "../lib/outbox";
 import { personName } from "../lib/people";
-import { dueState, shortDate, todayIso, type DueState } from "../lib/team";
+import { dueReminders, dueState, shortDate, todayIso, type DueState } from "../lib/team";
 import { useStore } from "../store";
+import { GiveProject } from "./TeamAdmin";
 import { Section } from "./TemplateBrowser";
 import { Avatar, Btn, cx, timeAgo } from "./ui";
 
-const CREATE_TEAM_URL = "https://github.com/account/organizations/new?plan=free";
+export const CREATE_TEAM_URL = "https://github.com/account/organizations/new?plan=free";
+/** Projets récents montrés par organisation sur la page d'accueil. */
+const HOME_PROJECTS = 3;
 
-/** Toutes les équipes du compte connecté, ou l'explication pour en créer une. */
+/** Discussions non lues d'une organisation, dans les espaces qui concernent la personne. */
+export const teamUnread = (seen: Seen, team: Team) => allSpaces([team]).reduce((n, s) => n + unreadCount(seen, s), 0);
+
+export const countTeams = (n: number) => (n === 0 ? t("aucune sous-équipe") : n === 1 ? t("1 sous-équipe") : t("{n} sous-équipes", { n }));
+export const countProjects = (n: number) => (n === 0 ? t("aucun projet") : n === 1 ? t("1 projet") : t("{n} projets", { n }));
+
+/** Page d'accueil : vos équipes en bref, ou l'explication pour en créer une. */
 export function TeamSections() {
   const user = useStore((s) => s.user);
   const data = useStore((s) => s.teams);
   const online = useStore((s) => s.online);
-  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (user) void loadTeams(true);
   }, [user, online]);
-  if (!user) return null;
-  const refresh = () => { setBusy(true); void loadTeams(true).finally(() => setBusy(false)); };
-  const refreshBtn = (
-    <button className="text-[11px] text-dim hover:text-fg disabled:opacity-50" disabled={busy || !online} title="Relire les équipes, leurs projets, leurs rappels et leurs discussions sur GitHub" onClick={refresh}>
-      {busy ? "Actualisation…" : "↻ Actualiser"}
-    </button>
-  );
-  if (!data) return null;
-  if (!data.teams.length) {
-    return (
-      <Section prefKey="welcomeTeamsOpen" title="Équipes" right={refreshBtn}>
-        <div className="space-y-2 text-[12px]">
-          <p>Travaillez à plusieurs : une équipe réunit vos projets communs. Chaque membre les voit tous, sans invitation projet par projet, et l'équipe partage ses rappels et ses discussions.</p>
-          <p className="text-dim">Une équipe est une « organisation » GitHub, gratuite. Créez-la une seule fois sur GitHub (2 minutes), invitez-y vos collègues, puis revenez ici et cliquez sur « Actualiser ».</p>
-          {data.error && <p className="text-warn">{data.error}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Btn kind="primary" onClick={() => void openExternal(CREATE_TEAM_URL)}>Créer une équipe sur GitHub…</Btn>
-          </div>
-          <p className="text-[11px] text-dim">Votre équipe existe mais n'apparaît pas ? Déconnectez-vous puis reconnectez-vous une fois à GitHub : Typhive demande maintenant le droit de voir vos équipes.</p>
-        </div>
-      </Section>
-    );
-  }
+  if (!user || !data) return null;
   return (
-    <>
-      {data.error && (
-        <div className="rounded border border-warn/40 bg-warn/10 px-3 py-1.5 text-[12px] text-warn">
-          {online ? "Impossible de relire les équipes sur GitHub : voici la dernière liste connue." : "Hors ligne : voici la dernière liste connue des équipes."}
+    <Section prefKey="welcomeTeamsOpen" title="Équipes" count={data.teams.length || undefined}
+      right={<button className="text-[11px] text-dim hover:text-fg" title="Organigramme, membres, projets, rappels et discussions" onClick={() => openTeams()}>Tout voir →</button>}>
+      {!data.teams.length ? <NoTeam error={data.error} /> : (
+        <div className="space-y-3">
+          {data.error && <div className="text-[12px] text-warn">{online ? "Impossible de relire les équipes sur GitHub : voici la dernière liste connue." : "Hors ligne : voici la dernière liste connue des équipes."}</div>}
+          {data.teams.map((team) => <TeamSummary key={team.login} team={team} />)}
         </div>
       )}
-      {data.teams.map((team, i) => <TeamBlock key={team.login} team={team} right={i === 0 ? refreshBtn : undefined} />)}
-    </>
-  );
-}
-
-function TeamBlock({ team, right }: { team: Team; right?: React.ReactNode }) {
-  const seen = useStore((s) => s.seenTopics);
-  const [cur, setCur] = useState<string | null>(null);
-  const spaces = teamSpaces(team);
-  const space = spaces.find((s) => s.sub === cur) ?? spaces[0]!;
-  const unreadAll = spaces.reduce((n, s) => n + unreadCount(seen, s), 0);
-  return (
-    <Section prefKey={`welcomeTeam:${team.login.toLowerCase()}`} title={t("Équipe {org}", { org: team.login })} count={unreadAll || team.repos.length} right={right}>
-      <div className="space-y-4">
-        <OutboxLine org={team.login} />
-        {spaces.length > 1 && (
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Espaces de l'équipe">
-            {spaces.map((s) => {
-              const n = unreadCount(seen, s);
-              return (
-                <button key={s.sub ?? ""} role="tab" aria-selected={s === space} onClick={() => setCur(s.sub)}
-                  className={cx("rounded px-2 py-0.5 text-[12px]", s === space ? "bg-acc/15 text-acc" : "text-dim hover:bg-raise hover:text-fg")}>
-                  {s.label ? <span data-no-i18n>{s.label}</span> : <span>Toute l'équipe</span>}
-                  {n > 0 && <span className="ml-1 rounded-full bg-acc px-1.5 text-[10px] text-[var(--on-acc)]" title={t("{n} discussion(s) non lue(s)", { n })}>{n}</span>}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {space.sub && <Privacy team={team} label={space.label!} />}
-        <Reminders key={`r:${space.sub ?? ""}`} space={space} />
-        <Discussions key={`d:${space.sub ?? ""}`} space={space} />
-        <Projects team={team} space={space} />
-      </div>
     </Section>
   );
 }
 
+/** Pas encore d'équipe : à quoi cela sert et comment en créer une. */
+export function NoTeam({ error }: { error: string | null }) {
+  return (
+    <div className="space-y-2 text-[12px]">
+      <p>Travaillez à plusieurs : une équipe réunit vos projets communs. Chaque membre les voit tous, sans invitation projet par projet, et l'équipe partage ses rappels et ses discussions.</p>
+      <p className="text-dim">Une équipe est une « organisation » GitHub, gratuite. Créez-la une seule fois sur GitHub (2 minutes), invitez-y vos collègues, puis revenez ici et cliquez sur « Actualiser ».</p>
+      {error && <p className="text-warn">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Btn kind="primary" onClick={() => void openExternal(CREATE_TEAM_URL)}>Créer une équipe sur GitHub…</Btn>
+      </div>
+      <p className="text-[11px] text-dim">Votre équipe existe mais n'apparaît pas ? Déconnectez-vous puis reconnectez-vous une fois à GitHub : Typhive demande maintenant le droit de voir vos équipes.</p>
+    </div>
+  );
+}
+
+function TeamSummary({ team }: { team: Team }) {
+  const seen = useStore((s) => s.seenTopics);
+  const unread = teamUnread(seen, team);
+  const due = dueReminders([team], todayIso()).length;
+  return (
+    <div className="rounded-lg border border-line bg-pane">
+      <button onClick={() => openTeams(team.login)} className="flex w-full items-center gap-3 rounded-lg p-2.5 text-left hover:bg-raise">
+        <Avatar size={34} src={team.avatar_url} name={team.login} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-medium" data-no-i18n>{team.login}</span>
+          <span className="block text-[11px] text-dim" data-no-i18n>{countTeams((team.subteams ?? []).length)} · {countProjects(team.repos.length)}</span>
+        </span>
+        {due > 0 && <span className="rounded bg-warn/20 px-1.5 py-0.5 text-[11px] text-warn" data-no-i18n>{due === 1 ? t("📌 1 rappel proche") : t("📌 {n} rappels proches", { n: due })}</span>}
+        {unread > 0 && <span className="rounded bg-acc/15 px-1.5 py-0.5 text-[11px] text-acc" data-no-i18n>{unread === 1 ? t("💬 1 non lue") : t("💬 {n} non lues", { n: unread })}</span>}
+        <span className="text-dim" aria-hidden>→</span>
+      </button>
+      {team.repos.length > 0 && <div className="border-t border-line px-1 py-1">{team.repos.slice(0, HOME_PROJECTS).map((r) => <RepoRow key={r.full_name} repo={r} />)}</div>}
+    </div>
+  );
+}
+
 /** Ce qui attend dans la boîte d'envoi pour cette équipe (écrit hors ligne) : combien, et « Envoyer maintenant ». */
-function OutboxLine({ org }: { org: string }) {
+export function OutboxLine({ org }: { org: string }) {
   const outbox = useStore((s) => s.outbox);
   const online = useStore((s) => s.online);
   const [busy, setBusy] = useState(false);
@@ -133,7 +123,7 @@ export function PendingBadge({ id, error, label }: { id: string; error: string |
 }
 
 /** Qui voit les rappels et discussions d'une sous-équipe : dépend du réglage « Base permissions » de l'équipe. */
-function Privacy({ team, label }: { team: Team; label: string }) {
+export function Privacy({ team, label }: { team: Team; label: string }) {
   const settings = () => void openExternal(`https://github.com/organizations/${team.login}/settings/member_privileges`);
   if (team.everyone_sees_all === true) {
     return (
@@ -152,14 +142,13 @@ function Privacy({ team, label }: { team: Team; label: string }) {
   );
 }
 
-function Projects({ team, space }: { team: Team; space: SpaceView }) {
+export function Projects({ team, space }: { team: Team; space: SpaceView }) {
   const readOnly = space.repos.some((r) => !r.can_write);
+  const sub = space.sub ? team.subteams.find((s) => s.slug === space.sub) : undefined;
   return (
     <div>
       <div className="mb-1 flex items-center gap-2 text-[12px] font-medium">
-        {team.avatar_url && <Avatar size={18} src={team.avatar_url} name={team.login} />}
-        <span>{space.sub ? "Projets de la sous-équipe" : "Projets de l'équipe"}</span>
-        <button className="ml-auto text-[11px] text-dim hover:text-fg" title="Ouvrir la page de l'équipe sur GitHub (membres, sous-équipes, réglages)" onClick={() => void openExternal(`https://github.com/${team.login}`)}>Voir sur GitHub ↗</button>
+        <span>{space.sub ? "📁 Projets de la sous-équipe" : "📁 Projets de l'équipe"}</span>
       </div>
       {space.repos.length === 0 ? (
         <div className="text-[12px] text-dim">
@@ -168,16 +157,17 @@ function Projects({ team, space }: { team: Team; space: SpaceView }) {
             : "Aucun projet visible pour le moment. Créez-en un ci-dessous. Si l'équipe a déjà des projets, un administrateur doit peut-être autoriser Typhive dans les réglages de l'équipe sur GitHub (« Third-party access »)."}
         </div>
       ) : (
-        space.repos.map((r) => <RepoRow key={r.full_name} repo={r} />)
+        space.repos.map((r) => <RepoRow key={r.full_name} repo={r} from={space.sub && team.owner ? { org: team.login, sub: space.sub } : undefined} />)
       )}
       <div className="mt-2 flex flex-wrap gap-2">
         <Btn onClick={() => useStore.setState({ modal: { type: "welcome-new", team: team.login, ...(space.sub ? { sub: space.sub } : {}) } })}>
           {space.sub ? "+ Nouveau projet dans la sous-équipe" : "+ Nouveau projet dans l'équipe"}
         </Btn>
+        {sub && <GiveProject team={team} sub={sub} />}
       </div>
       {readOnly && (
         <p className="mt-2 text-[11px] text-dim">
-          « lecture seule » : vous pouvez lire ce projet mais pas envoyer de versions. Pour que tous les membres puissent modifier tous les projets, un administrateur règle « Base permissions » sur « Write » dans les réglages de l'équipe sur GitHub.{" "}
+          « lecture seule » : vous pouvez ouvrir ce projet, le lire et produire le PDF, mais pas le modifier. Pour que tous les membres puissent modifier tous les projets, un administrateur règle « Base permissions » sur « Write » dans les réglages de l'équipe sur GitHub.{" "}
           <button className="underline hover:text-fg" onClick={() => void openExternal(`https://github.com/organizations/${team.login}/settings/member_privileges`)}>Ouvrir ce réglage</button>
         </p>
       )}
@@ -185,17 +175,22 @@ function Projects({ team, space }: { team: Team; space: SpaceView }) {
   );
 }
 
-function RepoRow({ repo }: { repo: TeamRepo }) {
+/** `from` : la sous-équipe dont un administrateur peut retirer le projet. */
+function RepoRow({ repo, from }: { repo: TeamRepo; from?: { org: string; sub: string } }) {
   const [busy, setBusy] = useState(false);
+  const small = "px-1.5 text-[11px] text-dim opacity-0 hover:text-fg group-hover:opacity-100 focus:opacity-100";
   const go = () => { setBusy(true); void openTeamProject(repo).finally(() => setBusy(false)); };
   return (
     <div className="group flex items-center gap-2 rounded hover:bg-raise">
       <button disabled={busy} onClick={go} className="min-w-0 flex-1 px-2 py-1.5 text-left" title={repo.local_path ? t("Ouvrir (copie sur cet ordinateur : {path})", { path: repo.local_path }) : "Télécharger ce projet sur cet ordinateur, puis l'ouvrir"}>
         <span className="font-medium" data-no-i18n>{repo.name}</span>
-        {!repo.can_write && <span className="ml-2 rounded bg-line px-1 text-[10px] text-dim">lecture seule</span>}
+        {!repo.can_write && <span className="ml-2 rounded bg-line px-1 text-[10px] text-dim" title="Vous pouvez l'ouvrir, le lire et produire le PDF, mais pas le modifier">lecture seule</span>}
         {repo.description && <span className="ml-2 text-[11px] text-dim" data-no-i18n>{repo.description}</span>}
         {repo.pushed_at && <span className="ml-2 text-[10px] text-dim">{timeAgo(repo.pushed_at)}</span>}
       </button>
+      {repo.can_admin && <button className={small} title="Changer le nom du projet sur GitHub, et celui de votre copie" onClick={() => void renameTeamProject(repo)}>Renommer</button>}
+      {repo.local_path && <button className={small} title="Le range ailleurs sur l'ordinateur ; rien ne change sur GitHub" onClick={() => void moveProject(repo.local_path!)}>Déplacer</button>}
+      {from && <button className={small} title="Le projet reste dans l'équipe" onClick={() => void takeProject(from.org, from.sub, repo.full_name)}>Retirer</button>}
       <Btn kind={repo.local_path ? "plain" : "primary"} disabled={busy} onClick={go}>{busy ? "Téléchargement…" : repo.local_path ? "Ouvrir" : "Télécharger"}</Btn>
     </div>
   );
@@ -206,7 +201,7 @@ function RepoRow({ repo }: { repo: TeamRepo }) {
 const openTopic = (space: Space, n: number) => useStore.setState({ modal: { type: "discussion", org: space.org, sub: space.sub, number: n } });
 
 /** Discussions de l'espace : en cours d'abord (les plus récentes en haut), les closes repliées. */
-function Discussions({ space }: { space: SpaceView }) {
+export function Discussions({ space }: { space: SpaceView }) {
   const seen = useStore((s) => s.seenTopics);
   const outbox = useStore((s) => s.outbox);
   const [writing, setWriting] = useState(false);
@@ -293,7 +288,7 @@ function dueLabel(state: DueState, due: string): string {
 }
 
 /** Rappels internes à l'espace : visibles seulement par ses membres (dépôt privé de l'équipe ou de la sous-équipe). */
-function Reminders({ space }: { space: SpaceView }) {
+export function Reminders({ space }: { space: SpaceView }) {
   const online = useStore((s) => s.online);
   const outbox = useStore((s) => s.outbox);
   const me = useStore((s) => s.user?.login ?? "");

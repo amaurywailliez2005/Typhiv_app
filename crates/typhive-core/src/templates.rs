@@ -18,7 +18,7 @@ pub const DEFAULT_REPO: &str = "typhive-app/templates";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct TemplateInfo {
-    /// `bundled:x`, `mine:x` ou `repo:propriétaire/dépôt:dossier`
+    /// `bundled:x`, `mine:x`, `repo:propriétaire/dépôt:dossier` ou `team:équipe/dépôt:dossier` (voir team_templates.rs)
     pub id: String,
     pub name: String,
     pub description: String,
@@ -26,22 +26,44 @@ pub struct TemplateInfo {
     pub source: String,
     /// image PNG en data URL
     pub preview: Option<String>,
+    /// Identifiant GitHub de la personne qui l'a partagé (modèles d'équipe seulement).
+    pub author: Option<String>,
+}
+
+impl TemplateInfo {
+    /// Modèle d'un dépôt partagé : le nom du dossier sert de nom s'il n'en a pas.
+    pub(crate) fn shared(id: String, folder: &str, meta: Meta, source: &str, preview: Option<Vec<u8>>) -> Self {
+        TemplateInfo {
+            id,
+            name: if meta.name.is_empty() { folder.to_string() } else { meta.name },
+            description: meta.description,
+            source: source.to_string(),
+            preview: preview.and_then(|b| png_data_url(&b)),
+            author: Some(meta.author).filter(|a| !a.is_empty()),
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, Default)]
-struct Meta {
+pub(crate) struct Meta {
     #[serde(default)]
-    name: String,
+    pub name: String,
     #[serde(default)]
-    description: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
 }
 
-type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) fn meta_json(name: &str, description: &str, author: &str) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec_pretty(&Meta { name: name.trim().into(), description: description.trim().into(), author: author.into() })?)
+}
+
+pub type Files = BTreeMap<String, Vec<u8>>;
 
 fn bundled() -> Vec<(TemplateInfo, Files)> {
     let mk = |id: &str, name: &str, desc: &str, files: &[(&str, &str)]| {
         (
-            TemplateInfo { id: format!("bundled:{id}"), name: name.into(), description: desc.into(), source: "Inclus".into(), preview: None },
+            TemplateInfo { id: format!("bundled:{id}"), name: name.into(), description: desc.into(), source: "Inclus".into(), preview: None, author: None },
             files.iter().map(|(p, c)| (p.to_string(), c.as_bytes().to_vec())).collect::<Files>(),
         )
     };
@@ -77,7 +99,7 @@ fn bundled() -> Vec<(TemplateInfo, Files)> {
     ]
 }
 
-fn slug(s: &str) -> String {
+pub(crate) fn slug(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     t.trim_matches('-').to_string()
 }
@@ -136,8 +158,9 @@ pub fn fill_name(text: &str, name: &str) -> String {
 }
 
 /// Lit un zip de dépôt : { dossier -> (meta, fichiers) }. Avec `with_files = false`, seuls les noms, les
-/// métadonnées et les aperçus sont lus (suffisant pour afficher la liste).
-fn read_repo_zip(path: &Path, with_files: bool) -> Result<BTreeMap<String, (Meta, Option<Vec<u8>>, Files)>> {
+/// métadonnées et les aperçus sont lus (suffisant pour afficher la liste). `inside` : les modèles sont dans ce dossier du
+/// dépôt, et non à sa racine.
+pub(crate) fn read_repo_zip(path: &Path, with_files: bool, inside: Option<&str>) -> Result<BTreeMap<String, (Meta, Option<Vec<u8>>, Files)>> {
     let mut za = zip::ZipArchive::new(std::fs::File::open(path)?).map_err(|e| Error::msg(format!("Archive de modèles : {e}")))?;
     let mut out: BTreeMap<String, (Meta, Option<Vec<u8>>, Files)> = BTreeMap::new();
     let mut unpacked = 0u64;
@@ -147,7 +170,13 @@ fn read_repo_zip(path: &Path, with_files: bool) -> Result<BTreeMap<String, (Meta
             continue;
         }
         let Some(p) = f.enclosed_name() else { continue };
-        let parts: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let mut parts: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        if let Some(d) = inside {
+            if parts.get(1).map(String::as_str) != Some(d) {
+                continue;
+            }
+            parts.remove(1);
+        }
         // parts[0] = dossier racine du zipball, parts[1] = dossier du modèle
         if parts.len() < 3 || parts[1].starts_with('.') {
             continue;
@@ -191,6 +220,7 @@ pub fn list(data: &Path, repos: &[String]) -> Vec<TemplateInfo> {
                 description: meta.description,
                 source: "Mes modèles".into(),
                 preview: std::fs::read(e.path().join("preview.png")).ok().and_then(|b| png_data_url(&b)),
+                author: None,
             });
         }
     }
@@ -199,15 +229,9 @@ pub fn list(data: &Path, repos: &[String]) -> Vec<TemplateInfo> {
         if !zip.is_file() {
             continue;
         }
-        if let Ok(map) = read_repo_zip(&zip, false) {
+        if let Ok(map) = read_repo_zip(&zip, false, None) {
             for (d, (meta, prev, _)) in map {
-                v.push(TemplateInfo {
-                    id: format!("repo:{repo}:{d}"),
-                    name: if meta.name.is_empty() { d.clone() } else { meta.name },
-                    description: meta.description,
-                    source: repo.clone(),
-                    preview: prev.and_then(|b| png_data_url(&b)),
-                });
+                v.push(TemplateInfo::shared(format!("repo:{repo}:{d}"), &d, Meta { author: String::new(), ..meta }, repo, prev));
             }
         }
     }
@@ -240,12 +264,15 @@ pub async fn refresh_repo(data: &Path, repo: &str, token: Option<&str>) -> Resul
     std::fs::create_dir_all(dest.parent().unwrap())?;
     let tmp = dest.with_extension("part");
     std::fs::write(&tmp, &bytes)?;
-    read_repo_zip(&tmp, false)?; // vérifie avant de remplacer la copie précédente
+    read_repo_zip(&tmp, false, None)?; // vérifie avant de remplacer la copie précédente
     std::fs::rename(&tmp, &dest)?;
     Ok(())
 }
 
 fn files_of(data: &Path, id: &str) -> Result<Files> {
+    if id.starts_with("team:") {
+        return crate::team_templates::files(data, id);
+    }
     if let Some(b) = id.strip_prefix("bundled:") {
         return bundled().into_iter().find(|t| t.0.id.strip_prefix("bundled:") == Some(b)).map(|t| t.1).ok_or_else(|| Error::msg("Modèle inconnu."));
     }
@@ -268,30 +295,35 @@ fn files_of(data: &Path, id: &str) -> Result<Files> {
         if !valid_repo(repo) {
             return Err(Error::msg("Modèle inconnu."));
         }
-        let mut map = read_repo_zip(&repo_zip(data, repo), true)?;
+        let mut map = read_repo_zip(&repo_zip(data, repo), true, None)?;
         return map.remove(d).map(|t| t.2).ok_or_else(|| Error::msg("Modèle introuvable dans la copie locale : actualisez la liste."));
     }
     Err(Error::msg("Modèle inconnu."))
+}
+
+/// Écrit les fichiers d'un modèle dans un dossier (`name` : le nom du projet à mettre à la place de `{{name}}`).
+fn write_files(root: &Path, files: &Files, name: Option<&str>) -> Result<()> {
+    std::fs::create_dir_all(root)?;
+    for (rel, bytes) in files {
+        let p = Path::new(rel);
+        if p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_))) {
+            continue;
+        }
+        let out = root.join(p);
+        std::fs::create_dir_all(out.parent().unwrap())?;
+        match (name, std::str::from_utf8(bytes)) {
+            (Some(n), Ok(t)) if rel.ends_with(".typ") || rel.ends_with(".md") || rel.ends_with(".bib") => std::fs::write(out, fill_name(t, n))?,
+            _ => std::fs::write(out, bytes)?,
+        }
+    }
+    Ok(())
 }
 
 /// Crée `parent/name` à partir d'un modèle.
 pub fn instantiate(data: &Path, id: &str, parent: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
     let root = crate::project::new_project_dir(parent, name)?;
-    let files = files_of(data, id)?;
-    for (rel, bytes) in files {
-        let p = Path::new(&rel);
-        if p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-            continue;
-        }
-        let out = root.join(p);
-        std::fs::create_dir_all(out.parent().unwrap())?;
-        let data = match std::str::from_utf8(&bytes) {
-            Ok(t) if rel.ends_with(".typ") || rel.ends_with(".md") || rel.ends_with(".bib") => fill_name(t, name).into_bytes(),
-            _ => bytes,
-        };
-        std::fs::write(out, data)?;
-    }
+    write_files(&root, &files_of(data, id)?, Some(name))?;
     if !root.join(".gitignore").exists() {
         std::fs::write(root.join(".gitignore"), "build/\n.typhive/cache/\n")?;
     }
@@ -328,10 +360,42 @@ pub fn save_mine(data: &Path, project: &Path, name: &str, description: &str) -> 
             std::fs::copy(e.path(), &out)?;
         }
     }
-    std::fs::write(dest.join("template.json"), serde_json::to_string_pretty(&Meta { name: name.trim().into(), description: description.trim().into() })?)?;
+    std::fs::write(dest.join("template.json"), meta_json(name, description, "")?)?;
     Ok(format!("mine:{id}"))
 }
 
+/// Ajoute un modèle personnel à partir de fichiers déjà lus, sans jamais remplacer un modèle existant.
+pub fn add_mine(data: &Path, name: &str, description: &str, files: &Files) -> Result<String> {
+    let id = free_id(data, &slug(name));
+    let dest = dir(data).join("mine").join(&id);
+    write_files(&dest, files, None)?;
+    std::fs::write(dest.join("template.json"), meta_json(name, description, "")?)?;
+    Ok(format!("mine:{id}"))
+}
+
+/// Les fichiers d'un projet, tels qu'ils iraient dans un modèle (sans l'historique Git ni les fichiers fabriqués).
+pub fn project_files(project: &Path) -> Result<Files> {
+    let mut files = Files::new();
+    for e in walkdir::WalkDir::new(project).into_iter().filter_entry(|e| !e.path().strip_prefix(project).is_ok_and(|r| crate::tools::is_skipped(r, false))) {
+        let e = e.map_err(|x| Error::msg(format!("Dossier illisible : {x}")))?;
+        if e.file_type().is_file() {
+            let rel = e.path().strip_prefix(project).unwrap().to_string_lossy().replace('\\', "/");
+            if rel != "template.json" && rel != "preview.png" {
+                if files.len() >= 2_000 || e.metadata().is_ok_and(|m| m.len() > 100_000_000) {
+                    return Err(Error::msg("Ce dossier est trop gros pour devenir un modèle."));
+                }
+                files.insert(rel, std::fs::read(e.path())?);
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Un de « mes modèles », avec ses fichiers et son aperçu s'il a déjà été fait.
+pub fn mine_files(data: &Path, id: &str) -> Result<Files> {
+    mine_dir(data, id)?;
+    files_of(data, id)
+}
 pub fn delete_mine(data: &Path, id: &str) -> Result<()> {
     let Some(m) = id.strip_prefix("mine:") else { return Err(Error::msg("Seuls vos modèles personnels peuvent être supprimés.")) };
     if m.is_empty() || m.contains(['/', '\\']) || m.contains("..") {
@@ -390,7 +454,7 @@ pub fn rename_mine(data: &Path, id: &str, name: &str, description: &str) -> Resu
         std::fs::rename(&d, &t)?;
         t
     };
-    std::fs::write(target.join("template.json"), serde_json::to_string_pretty(&Meta { name: name.into(), description: description.trim().into() })?)?;
+    std::fs::write(target.join("template.json"), meta_json(name, description, "")?)?;
     Ok(format!("mine:{}", target.file_name().unwrap().to_string_lossy()))
 }
 
@@ -413,7 +477,7 @@ pub fn duplicate_mine(data: &Path, id: &str) -> Result<String> {
         }
     }
     std::fs::create_dir_all(&dest)?;
-    std::fs::write(dest.join("template.json"), serde_json::to_string_pretty(&Meta { name, description: meta.description })?)?;
+    std::fs::write(dest.join("template.json"), meta_json(&name, &meta.description, "")?)?;
     Ok(format!("mine:{new_id}"))
 }
 
@@ -432,20 +496,26 @@ pub fn preview_of(data: &Path, id: &str, engine: &crate::engine::Engine) -> Resu
             return Ok(u);
         }
     }
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let tmp = std::env::temp_dir().join(format!("typhive-apercu-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&tmp)?;
-    let result = render_first_page(data, id, &tmp, engine);
-    let _ = std::fs::remove_dir_all(&tmp);
-    let bytes = result?;
+    let bytes = first_page(&files_of(data, id)?, engine)?;
     if let Some(c) = &cache {
         let _ = std::fs::write(c, &bytes);
     }
     Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
-fn render_first_page(data: &Path, id: &str, tmp: &Path, engine: &crate::engine::Engine) -> Result<Vec<u8>> {
-    let root = instantiate(data, id, tmp, "Aperçu")?;
+/// Image PNG de la première page d'un modèle, avec « Aperçu » comme nom de projet.
+pub fn first_page(files: &Files, engine: &crate::engine::Engine) -> Result<Vec<u8>> {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!("typhive-apercu-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&tmp)?;
+    let result = render_first_page(files, &tmp, engine);
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+fn render_first_page(files: &Files, tmp: &Path, engine: &crate::engine::Engine) -> Result<Vec<u8>> {
+    let root = tmp.join("Aperçu");
+    write_files(&root, files, Some("Aperçu"))?;
     let main = ["main.typ"].into_iter().find(|m| root.join(m).is_file()).map(String::from)
         .or_else(|| crate::project::main_file(&root))
         .ok_or_else(|| Error::msg("Ce modèle n'a pas de fichier principal à afficher."))?;

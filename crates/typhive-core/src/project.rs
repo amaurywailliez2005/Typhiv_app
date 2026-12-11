@@ -974,6 +974,92 @@ pub fn set_template_flag(root: &Path, name: Option<String>) -> Result<()> {
     save_config(root, &ProjectConfig { template: name.filter(|n| !n.trim().is_empty()), ..load_config(root) })
 }
 
+/// Résultat d'un renommage ou d'un déplacement de projet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moved {
+    pub path: PathBuf,
+    /// Déplacé vers un autre disque, mais l'ancien dossier n'a pas pu être entièrement supprimé (fichier ouvert ailleurs).
+    pub left_behind: bool,
+}
+
+/// Renomme ou déplace le dossier d'un projet vers `parent/name`. Tout ou rien : en cas d'échec, l'ancien dossier est intact.
+pub fn relocate(root: &Path, parent: &Path, name: &str) -> Result<Moved> {
+    if !root.is_dir() {
+        return Err(Error::msg(format!("Dossier introuvable : {}", root.display())));
+    }
+    let folder = folder_name(name)?;
+    let dest = parent.join(&folder);
+    let done = |path: PathBuf, left_behind| Ok(Moved { path, left_behind });
+    if dest == root {
+        return done(dest, false);
+    }
+    // Sous Windows et Mac, « Thèse » et « thèse » sont le même dossier : changer seulement la casse est permis.
+    let same_folder = dest.exists() && matches!((dest.canonicalize(), root.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    if dest.exists() && !same_folder {
+        return Err(Error::msg(format!("Le dossier « {folder} » existe déjà à cet endroit.")));
+    }
+    if !same_folder && dest.starts_with(root) {
+        return Err(Error::msg("Choisissez un dossier en dehors du projet."));
+    }
+    std::fs::create_dir_all(parent)?;
+    // Windows refuse de renommer un dossier dont un fichier est ouvert : la compilation ou l'antivirus en lâchent un
+    // vite, on réessaie donc un peu avant d'abandonner.
+    let mut last = None;
+    for i in 0..12 {
+        match std::fs::rename(root, &dest) {
+            Ok(()) => return done(dest, false),
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => return move_by_copy(root, &dest),
+            Err(e) => last = Some(e),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if i < 4 { 50 } else { 200 }));
+    }
+    let why = last.map(|e| e.to_string()).unwrap_or_default();
+    Err(Error::msg(format!("Le dossier n'a pas pu être changé : un de ses fichiers est sans doute ouvert dans un autre programme (PDF, explorateur, antivirus). Fermez-le puis réessayez. ({why})")))
+}
+
+/// Déplacement vers un autre disque : copie complète, vérifiée fichier par fichier, puis suppression de l'original.
+pub fn move_by_copy(root: &Path, dest: &Path) -> Result<Moved> {
+    let copy = || -> Result<()> {
+        for e in WalkDir::new(root) {
+            let e = e.map_err(|e| Error::msg(format!("Dossier illisible : {e}")))?;
+            let rel = e.path().strip_prefix(root).map_err(|e| Error::msg(e.to_string()))?;
+            let out = dest.join(rel);
+            if e.file_type().is_dir() {
+                std::fs::create_dir_all(&out)?;
+            } else if e.file_type().is_file() {
+                let n = std::fs::copy(e.path(), &out)?;
+                if n != e.metadata().map_err(|e| Error::msg(e.to_string()))?.len() || std::fs::metadata(&out)?.len() != n {
+                    return Err(Error::msg(format!("Copie incomplète de « {} ».", rel.display())));
+                }
+            } else {
+                return Err(Error::msg(format!("« {} » est un raccourci (lien) : déplacez ce projet à la main.", rel.display())));
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = copy() {
+        let _ = remove_tree(dest);
+        return Err(e);
+    }
+    let left_behind = remove_tree(root).is_err();
+    Ok(Moved { path: dest.to_path_buf(), left_behind })
+}
+
+/// Supprime un dossier, y compris les fichiers protégés (ceux de Git le sont sous Windows).
+fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    for e in WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+        if let Ok(m) = e.metadata() {
+            let mut perm = m.permissions();
+            if perm.readonly() {
+                #[allow(clippy::permissions_set_readonly_false)]
+                perm.set_readonly(false);
+                let _ = std::fs::set_permissions(e.path(), perm);
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir)
+}
+
 /// Copie le projet dans `parent/name` (sans `build/` ni `node_modules`) ; l'historique Git n'est copié que si `with_git`.
 /// La copie n'est jamais marquée « modèle ».
 pub fn duplicate(src: &Path, parent: &Path, name: &str, with_git: bool) -> Result<PathBuf> {

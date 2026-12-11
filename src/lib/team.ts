@@ -1,5 +1,6 @@
 // Espace « Équipe » : petites règles sans effet de bord (dates des rappels, nom d'un projet sur GitHub…), testées seules.
 import type { Reminder, Team } from "../api";
+import { isInvolved } from "./team-tree";
 
 /** Date du jour « AAAA-MM-JJ », à l'heure de l'ordinateur (pas en UTC : un rappel « pour aujourd'hui » suit l'horloge de l'utilisateur). */
 export function todayIso(d = new Date()): string {
@@ -38,7 +39,7 @@ export function dueReminders(teams: Team[], today: string): DueReminder[] {
   };
   for (const t of teams) {
     scan(t.login, null, null, t.reminders);
-    for (const s of t.subteams ?? []) scan(t.login, s.slug, s.parent ? `${s.parent} › ${s.name}` : s.name, s.reminders ?? []);
+    for (const s of (t.subteams ?? []).filter(isInvolved)) scan(t.login, s.slug, s.parent ? `${s.parent} › ${s.name}` : s.name, s.reminders ?? []);
   }
   return out;
 }

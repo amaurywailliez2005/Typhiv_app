@@ -354,25 +354,6 @@ fn lists_files_changed_between_versions() {
 }
 
 #[test]
-fn file_activity_lists_files_with_author_and_status() {
-    let (d, g) = repo("act");
-    let r = root(&d, "act");
-    write(&r, "a.typ", "1");
-    write(&r, "b.typ", "2");
-    g.stage_all().unwrap();
-    g.commit("un", "").unwrap();
-    write(&r, "a.typ", "11");
-    std::fs::remove_file(r.join("b.typ")).unwrap();
-    g.stage_all().unwrap();
-    g.commit("deux", "").unwrap();
-    let a = g.file_activity(50).unwrap();
-    assert!(a.iter().any(|x| x.path == "a.typ" && x.status == "M" && x.author == "Camille"), "{a:?}");
-    assert!(a.iter().all(|x| x.email == "camille@example.com" && x.date.starts_with("20")), "e-mail et date bien séparés : {a:?}");
-    assert!(a.iter().any(|x| x.path == "b.typ" && x.status == "D"), "{a:?}");
-    assert!(a.iter().any(|x| x.path == "b.typ" && x.status == "A"), "{a:?}");
-}
-
-#[test]
 fn cleanup_tools_keep_files_and_report_untracked() {
     let (d, g) = repo("clean");
     let r = root(&d, "clean");

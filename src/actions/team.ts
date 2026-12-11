@@ -1,7 +1,7 @@
 // Espace « Équipe » : projets d'une organisation GitHub et de ses sous-équipes, copie en un clic, création d'un projet
 // dans l'équipe, rappels et discussions internes. `sub` = une sous-équipe (identifiant GitHub), `null` = toute l'équipe.
 // (Partie de src/actions.ts : les composants importent toujours depuis « ../actions ».)
-import { api, errMsg, type Message, type Reminder, type ReminderOp, type Team, type TeamRepo, type Topic } from "../api";
+import { api, errMsg, type Message, type People, type Reminder, type ReminderOp, type Team, type TeamRepo, type Topic } from "../api";
 import { t } from "../i18n";
 import { allSpaces, baseline, markSeen, upsertTopic, type Seen } from "../lib/discussions";
 import { cancel, enqueue, isLocalId, isTransient, newLocalId, OUTBOX_MAX, parseOutbox, supersede, type OutboxItem, type OutboxOp } from "../lib/outbox";
@@ -14,6 +14,51 @@ import { openProjectAt } from "./projects";
 
 let loading: Promise<void> | null = null;
 
+// ───────────── page « Équipes » ─────────────
+
+/** Ouvre la page « Équipes », sur une organisation et une sous-équipe si on les donne (sinon : le dernier choix). */
+export function openTeams(org?: string | null, sub: string | null = null) {
+  useStore.setState((s) => ({ teamsPage: { open: true, org: org ?? s.teamsPage.org, sub: org ? sub : s.teamsPage.sub }, contactsOpen: false, noticesOpen: false }));
+}
+
+/** Ouvre la page « Mes contacts ». */
+export const openContacts = () => useStore.setState((s) => ({ contactsOpen: true, teamsPage: { ...s.teamsPage, open: false }, noticesOpen: false }));
+
+/** Referme la page ouverte par-dessus les projets (« Équipes » ou « Mes contacts »). */
+export const closePages = () => useStore.setState((s) => ({ contactsOpen: false, teamsPage: { ...s.teamsPage, open: false } }));
+
+/** Les membres changent rarement : relus sur GitHub au plus toutes les 10 minutes (sauf « Actualiser »). */
+const PEOPLE_MS = 10 * 60_000;
+const peopleAt = new Map<string, number>();
+
+/** Membres d'une organisation et de ses sous-équipes : d'abord ceux gardés sur l'ordinateur, puis ceux de GitHub. */
+export async function loadPeople(org: string, force = false) {
+  const login = useStore.getState().user?.login;
+  if (!login) return;
+  const key = org.toLowerCase();
+  const put = (p: People | null | undefined) => {
+    if (p && useStore.getState().user?.login === login) useStore.setState((s) => ({ teamPeople: { ...s.teamPeople, [key]: p } }));
+  };
+  if (!useStore.getState().teamPeople[key]) put(await api.teamPeople(org, false).catch(() => null));
+  const stamp = `${login}/${key}`;
+  const last = peopleAt.get(stamp);
+  if (!useStore.getState().online || (!force && last !== undefined && Date.now() - last < PEOPLE_MS)) return;
+  peopleAt.set(stamp, Date.now());
+  // Les portraits sont un plus : s'ils ne peuvent pas être lus, la page marche sans eux.
+  put(await api.teamPeople(org, true).catch(() => { peopleAt.delete(stamp); return null; }));
+}
+
+/** Contenu d'une sous-équipe ouverte par un administrateur qui n'en est pas membre. */
+export async function readSubteam(org: string, sub: string) {
+  const login = useStore.getState().user?.login;
+  const fresh = await api.teamSubteam(org, sub).catch((e) => { toast("error", errMsg(e)); return null; });
+  const cur = useStore.getState().teams;
+  if (!fresh || !cur || useStore.getState().user?.login !== login) return;
+  useStore.setState({
+    teams: { ...cur, teams: cur.teams.map((tm) => (tm.login.toLowerCase() === org.toLowerCase() ? { ...tm, subteams: tm.subteams.map((s) => (s.slug === sub ? fresh : s)) } : tm)) },
+  });
+}
+
 // ───────────── « déjà lu » (gardé sur l'ordinateur, pour chaque compte) ─────────────
 
 let seenLogin: string | null = null;
@@ -24,6 +69,7 @@ const outboxStorage = (login: string) => `typhive-team-outbox:${login.toLowerCas
 function syncSeenAccount() {
   const login = useStore.getState().user?.login ?? null;
   if (login === seenLogin) return;
+  useStore.setState({ teamPeople: {} }); // les membres affichés étaient ceux que voyait l'autre compte
   seenLogin = login;
   let seen: Seen = {};
   let outbox: OutboxItem[] = [];
@@ -102,6 +148,7 @@ export async function openTeamProject(repo: TeamRepo) {
   if (!root) return;
   const u = useStore.getState().user;
   if (u) await rememberAccount(root, u.login);
+  markLocal(repo.full_name, root); // ses droits (lecture seule ou non) sont ainsi connus dès l'ouverture
   await openProjectAt(root);
   void loadTeams(false).then(() => markLocal(repo.full_name, root!));
 }
